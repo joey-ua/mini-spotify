@@ -46,20 +46,46 @@ export async function apiPut(endpoint, token, body) {
   return parseResponse(res);
 }
 
-export async function searchTracks(token, query) {
+export async function searchAlbums(token, query) {
   const data = await apiGet(
-    `/search?${new URLSearchParams({ q: query, type: "track", limit: 10 }).toString()}`,
+    `/search?${new URLSearchParams({ q: query, type: "album", limit: 12 }).toString()}`,
     token,
   );
-  return (data?.tracks?.items || []).map((track) => ({
-    id: track.id,
-    name: track.name,
-    artist: track.artists.map((artist) => artist.name).join(", "),
-    album: track.album?.name || "",
-    uri: track.uri,
-    duration_ms: track.duration_ms || 0,
-    image: track.album?.images?.[0]?.url || "",
+  return (data?.albums?.items || []).map((album) => ({
+    id: album.id,
+    name: album.name,
+    artist: album.artists.map((artist) => artist.name).join(", "),
+    year: album.release_date
+      ? Number.parseInt(album.release_date.slice(0, 4), 10)
+      : null,
+    total_tracks: album.total_tracks || 0,
+    image: album.images?.[0]?.url || "",
+    uri: album.uri,
   }));
+}
+
+export async function getAlbumDetails(token, albumId) {
+  const data = await apiGet(`/albums/${albumId}`, token);
+  return {
+    id: data.id,
+    name: data.name,
+    artist:
+      data.artists?.map((artist) => artist.name).join(", ") || "Unknown Artist",
+    year: data.release_date
+      ? Number.parseInt(data.release_date.slice(0, 4), 10)
+      : null,
+    total_tracks: data.total_tracks || 0,
+    image: data.images?.[0]?.url || "",
+    tracks:
+      data.tracks?.items?.map((track) => ({
+        id: track.id,
+        name: track.name,
+        artist:
+          track.artists?.map((artist) => artist.name).join(", ") ||
+          "Unknown Artist",
+        duration_ms: track.duration_ms || 0,
+      })) || [],
+  };
 }
 
 export async function getCurrentProfile(token) {
@@ -83,4 +109,11 @@ export async function playUrisOnDevice(token, { deviceId, uris }) {
     : "/me/player/play";
 
   return apiPut(endpoint, token, { uris });
+}
+
+export async function playContextOnDevice(token, { deviceId, context_uri }) {
+  const endpoint = deviceId
+    ? `/me/player/play?${new URLSearchParams({ device_id: deviceId }).toString()}`
+    : "/me/player/play";
+  return apiPut(endpoint, token, { context_uri });
 }

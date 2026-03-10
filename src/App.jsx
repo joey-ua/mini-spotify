@@ -15,8 +15,9 @@ import {
 import {
   getCurrentProfile,
   getPlaybackDevices,
-  playUrisOnDevice,
-  searchTracks,
+  getAlbumDetails,
+  playContextOnDevice,
+  searchAlbums,
   transferPlaybackToDevice,
 } from "./services/spotifyApi";
 import { createPlayer, destroyPlayer } from "./services/spotifyPlayer";
@@ -54,6 +55,8 @@ function classifyError(message = "") {
   if (text.includes("autoplay") || text.includes("user interaction"))
     return "autoplay";
   if (text.includes("premium") || text.includes("restricted")) return "premium";
+  if (text.includes("market") || text.includes("available in your country"))
+    return "market";
   if (
     text.includes("device") ||
     text.includes("inactive") ||
@@ -102,7 +105,9 @@ function App() {
   const [isPremium, setIsPremium] = useState(false);
 
   const [player, setPlayer] = useState(null);
-  const [tracks, setTracks] = useState([]);
+  const [albums, setAlbums] = useState([]);
+  const [selectedAlbum, setSelectedAlbum] = useState(null);
+  const [selectedAlbumTracks, setSelectedAlbumTracks] = useState([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [playerState, setPlayerState] = useState(null);
   const [deviceId, setDeviceId] = useState("");
@@ -200,7 +205,9 @@ function App() {
     setSession(null);
     setUserName("");
     setIsPremium(false);
-    setTracks([]);
+    setAlbums([]);
+    setSelectedAlbum(null);
+    setSelectedAlbumTracks([]);
     setSearchQuery("");
     setPlayerState(null);
     setStatus("info", "Logged out.");
@@ -419,14 +426,14 @@ function App() {
     [setStatus],
   );
 
-  const startPlaybackOnDevice = useCallback(
-    async (token, targetDeviceId, uri) => {
+  const startContextPlaybackOnDevice = useCallback(
+    async (token, targetDeviceId, contextUri) => {
       const attempts = 3;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
-          await playUrisOnDevice(token, {
+          await playContextOnDevice(token, {
             deviceId: targetDeviceId,
-            uris: [uri],
+            context_uri: contextUri,
           });
           setStatus("info", "Playback started in browser.");
           return;
@@ -435,6 +442,7 @@ function App() {
             attempt: attempt + 1,
             status: err?.status,
             message: toSafeMessage(err),
+            contextUri,
           });
           if (err?.status === 404 && attempt + 1 < attempts) {
             setStatus(
@@ -452,7 +460,11 @@ function App() {
           if (err?.status === 401) {
             const refreshed = await ensureFreshToken();
             if (refreshed) {
-              return startPlaybackOnDevice(refreshed, targetDeviceId, uri);
+              return startContextPlaybackOnDevice(
+                refreshed,
+                targetDeviceId,
+                contextUri,
+              );
             }
           }
           if (
@@ -519,8 +531,10 @@ function App() {
       try {
         const token = await ensureFreshToken();
         if (!token) return;
-        const results = await searchTracks(token, searchQuery);
-        setTracks(results);
+        const results = await searchAlbums(token, searchQuery);
+        setAlbums(results);
+        setSelectedAlbum(null);
+        setSelectedAlbumTracks([]);
       } catch (err) {
         if (err?.status === 401) {
           setStatus("error", "Session expired. Please log in again.");
@@ -535,11 +549,58 @@ function App() {
     [clearStatus, ensureFreshToken, logout, searchQuery, setStatus],
   );
 
+  const handleSelectAlbum = useCallback(
+    async (album) => {
+      if (!album?.id || !sessionRef.current) {
+        setStatus("error", "Select a valid album.");
+        return;
+      }
+
+      setSelectedAlbum(album);
+      setSelectedAlbumTracks([]);
+      setSearchLoading(true);
+
+      try {
+        const token = await ensureFreshToken();
+        if (!token) return;
+        const details = await getAlbumDetails(token, album.id);
+        setSelectedAlbum((current) =>
+          current
+            ? {
+                ...current,
+                tracks: details.tracks,
+                artist: details.artist,
+                year: details.year,
+                total_tracks: details.total_tracks,
+              }
+            : album,
+        );
+        setSelectedAlbumTracks(details.tracks);
+      } catch (err) {
+        if (err?.status === 401) {
+          setStatus("error", "Session expired. Please log in again.");
+          logout();
+        } else if (isAutoplayBlockedMessage(toSafeMessage(err))) {
+          setStatus("error", "Could not load album tracks.");
+        } else {
+          setStatus(
+            "error",
+            `Could not load album tracks: ${toSafeMessage(err)}`,
+          );
+        }
+      } finally {
+        setSearchLoading(false);
+      }
+    },
+    [ensureFreshToken, getAlbumDetails, logout, setStatus],
+  );
+
   const handlePlaySelection = useCallback(
-    async (uri) => {
+    async (album) => {
       const commandId = ++playbackCommandRef.current;
       clearStatus();
       setPlaybackLoading(true);
+      const contextUri = album?.uri;
 
       if (!sessionRef.current || !isPremium) {
         setStatus(
@@ -547,6 +608,15 @@ function App() {
           "No active session or non-premium account. Re-login and try again.",
         );
         setPlaybackLoading(false);
+        return;
+      }
+
+      if (!contextUri || !contextUri.startsWith("spotify:album:")) {
+        setPlaybackLoading(false);
+        setStatus(
+          "error",
+          "Invalid album selection. Select an album and retry.",
+        );
         return;
       }
 
@@ -577,7 +647,7 @@ function App() {
         setDeviceId(connected);
         debugEvent("play.transfer.complete", { deviceId: connected });
 
-        await startPlaybackOnDevice(currentToken, connected, uri);
+        await startContextPlaybackOnDevice(currentToken, connected, contextUri);
         if (commandId !== playbackCommandRef.current) return;
         setConnectedDeviceId(connected);
         setDeviceId(connected);
@@ -600,7 +670,11 @@ function App() {
                   bootstrap.deviceId,
                 );
                 if (commandId === playbackCommandRef.current) {
-                  await startPlaybackOnDevice(token, connected, uri);
+                  await startContextPlaybackOnDevice(
+                    token,
+                    connected,
+                    contextUri,
+                  );
                   setStatus("info", "Playback started in browser.");
                   setConnectedDeviceId(connected);
                   setDeviceId(connected);
@@ -641,6 +715,8 @@ function App() {
           );
         } else if (kind === "premium") {
           safeReturn("Playback requires a Premium Spotify account.", "error");
+        } else if (kind === "market") {
+          safeReturn("Album unavailable in your market.", "error");
         } else if (kind === "token") {
           safeReturn("Session expired. Please log in again.", "error");
           logout();
@@ -660,7 +736,7 @@ function App() {
       isPremium,
       logout,
       setStatus,
-      startPlaybackOnDevice,
+      startContextPlaybackOnDevice,
       bootstrapPlayer,
     ],
   );
@@ -796,7 +872,7 @@ function App() {
         if (!premium) {
           setStatus(
             "error",
-            "Playback requires Spotify Premium. You can still search tracks.",
+            "Playback requires Spotify Premium. You can still search albums.",
           );
         } else {
           clearStatus();
@@ -882,8 +958,11 @@ function App() {
           query={searchQuery}
           onQueryChange={setSearchQuery}
           onSearch={handleSearchCallback}
-          tracks={tracks}
+          tracks={albums}
+          onSelectAlbum={handleSelectAlbum}
           onPlayTrack={handlePlaySelection}
+          selectedAlbum={selectedAlbum}
+          selectedAlbumTracks={selectedAlbumTracks}
           disabled={searchLoading || playbackLoading}
         />
 
