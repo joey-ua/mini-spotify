@@ -10,24 +10,24 @@ const AUTH_STORAGE_KEY = 'mini_spotify_auth';
 const PKCE_STATE_KEY = 'mini_spotify_pkce_state';
 const PKCE_VERIFIER_KEY = 'mini_spotify_pkce_verifier';
 
-function randomString(size) {
+const randomString = (size) => {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~';
   const bytes = new Uint8Array(size);
   crypto.getRandomValues(bytes);
   return Array.from(bytes, (b) => chars[b % chars.length]).join('');
-}
+};
 
-function base64UrlEncode(bytes) {
+const base64UrlEncode = (bytes) => {
   const str = String.fromCharCode(...bytes);
   return btoa(str).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
+};
 
-async function createCodeChallenge(codeVerifier) {
+const createCodeChallenge = async (codeVerifier) => {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(codeVerifier));
   return base64UrlEncode(new Uint8Array(digest));
-}
+};
 
-export async function buildAuthRedirect() {
+export const buildAuthRedirect = async () => {
   const codeVerifier = randomString(96);
   const state = randomString(24);
   const codeChallenge = await createCodeChallenge(codeVerifier);
@@ -47,14 +47,14 @@ export async function buildAuthRedirect() {
         state,
       }).toString(),
   };
-}
+};
 
-export function persistPkceState({ state, codeVerifier }) {
+export const persistPkceState = ({ state, codeVerifier }) => {
   localStorage.setItem(PKCE_STATE_KEY, state);
   localStorage.setItem(PKCE_VERIFIER_KEY, codeVerifier);
-}
+};
 
-export function consumePkceState() {
+export const consumePkceState = () => {
   const state = localStorage.getItem(PKCE_STATE_KEY);
   const codeVerifier = localStorage.getItem(PKCE_VERIFIER_KEY);
   localStorage.removeItem(PKCE_STATE_KEY);
@@ -62,9 +62,9 @@ export function consumePkceState() {
 
   if (!state || !codeVerifier) return null;
   return { state, codeVerifier };
-}
+};
 
-function normalizeToken(data, refreshTokenOverride) {
+const normalizeToken = (data, refreshTokenOverride) => {
   const now = Date.now();
   return {
     access_token: data.access_token,
@@ -74,36 +74,36 @@ function normalizeToken(data, refreshTokenOverride) {
     expires_in: data.expires_in || 0,
     expires_at: now + (data.expires_in || 0) * 1000,
   };
-}
+};
 
-function readStored() {
+const readStored = () => {
   try {
     return JSON.parse(localStorage.getItem(AUTH_STORAGE_KEY) || 'null');
   } catch {
     return null;
   }
-}
+};
 
-export function loadAuthSession() {
+export const loadAuthSession = () => {
   return readStored();
-}
+};
 
-export function saveAuthSession(session) {
+export const saveAuthSession = (session) => {
   localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(session));
-}
+};
 
-export function clearAuthSession() {
+export const clearAuthSession = () => {
   localStorage.removeItem(AUTH_STORAGE_KEY);
-}
+};
 
-function throwAuthError(response, body) {
+const throwAuthError = (response, body) => {
   const message = body?.error_description || body?.error || `Auth request failed (${response.status})`;
   const err = new Error(message);
   err.status = response.status;
   throw err;
-}
+};
 
-export async function exchangeAuthCode(code, codeVerifier) {
+export const exchangeAuthCode = async (code, codeVerifier) => {
   const response = await fetch(SPOTIFY_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -119,9 +119,9 @@ export async function exchangeAuthCode(code, codeVerifier) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throwAuthError(response, data);
   return normalizeToken(data);
-}
+};
 
-export async function refreshAccessToken(refreshToken) {
+export const refreshAccessToken = async (refreshToken) => {
   const response = await fetch(SPOTIFY_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -135,9 +135,9 @@ export async function refreshAccessToken(refreshToken) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throwAuthError(response, data);
   return normalizeToken(data, refreshToken);
-}
+};
 
-export function isTokenExpired(auth) {
+export const isTokenExpired = (auth) => {
   if (!auth?.expires_at) return true;
   return Date.now() >= auth.expires_at - 30_000;
-}
+};

@@ -1,15 +1,15 @@
 import { Button } from 'primereact/button';
 import { InputText } from 'primereact/inputtext';
 
-function trackTime(valueMs) {
+const trackTime = (valueMs) => {
   const mins = Math.floor(valueMs / 60000);
   const secs = Math.floor((valueMs % 60000) / 1000)
     .toString()
     .padStart(2, '0');
   return `${mins}:${secs}`;
-}
+};
 
-function AlbumCard({ album, disabled, onPlayTrack, onSelectAlbum, isSelected }) {
+const AlbumCard = ({ album, disabled, onPlayTrack, onSelectAlbum, isSelected }) => {
   return (
     <li className={`album-row${isSelected ? ' is-selected' : ''}`}>
       <img src={album.image} alt="" className="album-cover" width="56" height="56" />
@@ -38,9 +38,9 @@ function AlbumCard({ album, disabled, onPlayTrack, onSelectAlbum, isSelected }) 
       />
     </li>
   );
-}
+};
 
-export function SearchPanel({
+export const SearchPanel = ({
   query,
   onQueryChange,
   onSearch,
@@ -50,7 +50,7 @@ export function SearchPanel({
   disabled,
   selectedAlbum,
   selectedAlbumTracks,
-}) {
+}) => {
   return (
     <section className="panel search">
       <form className="search-form" onSubmit={onSearch}>
@@ -105,4 +105,4 @@ export function SearchPanel({
       ) : null}
     </section>
   );
-}
+};

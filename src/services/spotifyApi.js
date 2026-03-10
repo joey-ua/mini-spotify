@@ -1,6 +1,6 @@
 import { SPOTIFY_API_BASE } from '../config/spotify';
 
-async function parseResponse(res) {
+const parseResponse = async (res) => {
   const text = await res.text();
   let data = null;
   try {
@@ -22,16 +22,16 @@ async function parseResponse(res) {
   }
 
   return data;
-}
+};
 
-export async function apiGet(endpoint, token) {
+export const apiGet = async (endpoint, token) => {
   const res = await fetch(`${SPOTIFY_API_BASE}${endpoint}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   return parseResponse(res);
-}
+};
 
-export async function apiPut(endpoint, token, body) {
+export const apiPut = async (endpoint, token, body) => {
   const res = await fetch(`${SPOTIFY_API_BASE}${endpoint}`, {
     method: 'PUT',
     headers: {
@@ -42,9 +42,9 @@ export async function apiPut(endpoint, token, body) {
   });
   if (res.status === 204) return null;
   return parseResponse(res);
-}
+};
 
-export async function searchAlbums(token, query) {
+export const searchAlbums = async (token, query) => {
   const data = await apiGet(`/search?${new URLSearchParams({ q: query, type: 'album', limit: 12 }).toString()}`, token);
   return (data?.albums?.items || []).map((album) => ({
     id: album.id,
@@ -55,9 +55,9 @@ export async function searchAlbums(token, query) {
     image: album.images?.[0]?.url || '',
     uri: album.uri,
   }));
-}
+};
 
-export async function getAlbumDetails(token, albumId) {
+export const getAlbumDetails = async (token, albumId) => {
   const data = await apiGet(`/albums/${albumId}`, token);
   return {
     id: data.id,
@@ -74,34 +74,34 @@ export async function getAlbumDetails(token, albumId) {
         duration_ms: track.duration_ms || 0,
       })) || [],
   };
-}
+};
 
-export async function getCurrentProfile(token) {
+export const getCurrentProfile = async (token) => {
   return apiGet('/me', token);
-}
+};
 
-export async function getPlaybackDevices(token) {
+export const getPlaybackDevices = async (token) => {
   return apiGet('/me/player/devices', token);
-}
+};
 
-export async function transferPlaybackToDevice(token, deviceId, play = false) {
+export const transferPlaybackToDevice = async (token, deviceId, play = false) => {
   return apiPut('/me/player', token, {
     device_ids: [deviceId],
     play,
   });
-}
+};
 
-export async function playUrisOnDevice(token, { deviceId, uris }) {
+export const playUrisOnDevice = async (token, { deviceId, uris }) => {
   const endpoint = deviceId
     ? `/me/player/play?${new URLSearchParams({ device_id: deviceId }).toString()}`
     : '/me/player/play';
 
   return apiPut(endpoint, token, { uris });
-}
+};
 
-export async function playContextOnDevice(token, { deviceId, context_uri }) {
+export const playContextOnDevice = async (token, { deviceId, context_uri }) => {
   const endpoint = deviceId
     ? `/me/player/play?${new URLSearchParams({ device_id: deviceId }).toString()}`
     : '/me/player/play';
   return apiPut(endpoint, token, { context_uri });
-}
+};

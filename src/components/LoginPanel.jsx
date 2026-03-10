@@ -1,6 +1,6 @@
 import { Button } from 'primereact/button';
 
-export function LoginPanel({ authenticated, userName, premium, onLogin, onLogout, loading }) {
+export const LoginPanel = ({ authenticated, userName, premium, onLogin, onLogout, loading }) => {
   if (authenticated) {
     return (
       <section className="panel">
@@ -33,4 +33,4 @@ export function LoginPanel({ authenticated, userName, premium, onLogin, onLogout
       />
     </section>
   );
-}
+};

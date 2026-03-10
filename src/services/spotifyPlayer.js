@@ -1,6 +1,6 @@
 let sdkLoadPromise = null;
 
-function loadSpotifySDK() {
+const loadSpotifySDK = () => {
   if (typeof window === 'undefined') {
     return Promise.reject(new Error('Browser environment required for Spotify player.'));
   }
@@ -53,9 +53,9 @@ function loadSpotifySDK() {
   });
 
   return sdkLoadPromise;
-}
+};
 
-export async function createPlayer({ name, getOAuthToken, onReady, onNotReady, onState, onDeviceError }) {
+export const createPlayer = async ({ name, getOAuthToken, onReady, onNotReady, onState, onDeviceError }) => {
   await loadSpotifySDK();
   const player = new window.Spotify.Player({
     name,
@@ -88,9 +88,9 @@ export async function createPlayer({ name, getOAuthToken, onReady, onNotReady, o
   }
 
   return player;
-}
+};
 
-export function destroyPlayer(player) {
+export const destroyPlayer = (player) => {
   if (!player) return;
   player.disconnect();
-}
+};

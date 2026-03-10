@@ -30,7 +30,7 @@ const initialSession = loadAuthSession();
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function buildReadableTrack(state) {
+const buildReadableTrack = (state) => {
   if (!state?.track_window?.current_track) {
     return null;
   }
@@ -43,13 +43,13 @@ function buildReadableTrack(state) {
     duration_ms: track.duration_ms,
     uri: track.uri,
   };
-}
+};
 
-function debugEvent(type, payload) {
+const debugEvent = (type, payload) => {
   console.info(`[spotify-debug:${type}]`, payload ?? '');
-}
+};
 
-function classifyError(message = '') {
+const classifyError = (message = '') => {
   const text = message.toLowerCase();
   if (text.includes('token') || text.includes('401')) return 'token';
   if (text.includes('autoplay') || text.includes('user interaction')) return 'autoplay';
@@ -57,9 +57,9 @@ function classifyError(message = '') {
   if (text.includes('market') || text.includes('available in your country')) return 'market';
   if (text.includes('device') || text.includes('inactive') || text.includes('not found')) return 'device';
   return 'generic';
-}
+};
 
-function sdkErrorHint(type) {
+const sdkErrorHint = (type) => {
   switch (type) {
     case 'authentication_error':
       return 'token';
@@ -72,18 +72,18 @@ function sdkErrorHint(type) {
     default:
       return 'generic';
   }
-}
+};
 
-function toSafeMessage(err) {
+const toSafeMessage = (err) => {
   return err?.message || String(err);
-}
+};
 
-function isAutoplayBlockedMessage(message = '') {
+const isAutoplayBlockedMessage = (message = '') => {
   const text = message.toLowerCase();
   return text.includes('autoplay') || text.includes('blocked') || text.includes('user interaction');
-}
+};
 
-function App() {
+const App = () => {
   const [session, setSession] = useState(initialSession);
   const sessionRef = useRef(initialSession);
   const playerRef = useRef(null);
@@ -906,6 +906,6 @@ function App() {
       </section>
     </main>
   );
-}
+};
 
 export default App;
