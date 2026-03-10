@@ -15,6 +15,7 @@ export const SPOTIFY_PLAYER_NAME =
 
 export const SPOTIFY_SCOPES = [
   "user-read-email",
+  "user-read-private",
   "user-read-currently-playing",
   "user-read-playback-state",
   "user-modify-playback-state",

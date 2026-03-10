@@ -25,13 +25,16 @@ Built for:
 ## 1) Spotify Developer Dashboard setup
 1. Go to https://developer.spotify.com/dashboard/
 2. Create an app.
-3. In **Settings**, set **Redirect URI** to your local URL:
-   - `http://localhost:5173/`
+3. In **Settings**, set **Redirect URI** to your local URL.
+
+   Spotify requires HTTPS unless you are using a loopback address. For local development:
+   - Use an explicit loopback URI: `http://127.0.0.1:5175/` (or `http://[::1]:5175/`)
+   - Do **not** use `localhost`.
 4. Enable Spotify Web API access for the app.
 5. Copy the **Client ID**.
 6. Save.
 
-Important: Only `http://localhost:5173/` is whitelisted by default in `.env.example`.
+Important: Only the exact URI above is whitelisted by default in `.env.example`.
 If your frontend runs elsewhere, update this URI in both Spotify dashboard and `.env`.
 
 ## 2) Environment
@@ -45,7 +48,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173`.
+Open `http://127.0.0.1:5175`.
 
 ## 4) Notes on required OAuth + playback
 - Auth flow uses **PKCE** and stores tokens in `localStorage`.

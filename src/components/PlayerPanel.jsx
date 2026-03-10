@@ -1,12 +1,12 @@
-import { Button } from 'primereact/button';
-import { Slider } from 'primereact/slider';
+import { Button } from "primereact/button";
+import { Slider } from "primereact/slider";
 
 function formatTime(ms) {
   const total = Math.max(0, ms || 0);
   const mins = Math.floor(total / 60000);
   const secs = Math.floor((total % 60000) / 1000)
     .toString()
-    .padStart(2, '0');
+    .padStart(2, "0");
   return `${mins}:${secs}`;
 }
 
@@ -18,7 +18,7 @@ export function PlayerPanel({
   onNext,
   onSeek,
   onVolume,
-  volume
+  volume,
 }) {
   const track = state?.track;
 
@@ -47,10 +47,10 @@ export function PlayerPanel({
           size="small"
         />
         <Button
-          icon={state?.paused ? 'pi pi-play' : 'pi pi-pause'}
+          icon={state?.paused ? "pi pi-play" : "pi pi-pause"}
           onClick={onTogglePlay}
           disabled={!connected || !track}
-          aria-label={state?.paused ? 'Play' : 'Pause'}
+          aria-label={state?.paused ? "Play" : "Pause"}
           size="small"
         />
         <Button
@@ -63,9 +63,11 @@ export function PlayerPanel({
       </div>
 
       <div className="control-row">
-        <label htmlFor="seek-slider" className="small">Seek</label>
+        <label htmlFor="seek-slider" className="small">
+          Seek
+        </label>
         <Slider
-          inputId="seek-slider"
+          id="seek-slider"
           value={state?.position_ms || 0}
           max={track?.duration_ms || 100}
           onChange={(e) => onSeek(e.value)}
@@ -75,9 +77,11 @@ export function PlayerPanel({
       </div>
 
       <div className="control-row">
-        <label htmlFor="volume-slider" className="small">Volume</label>
+        <label htmlFor="volume-slider" className="small">
+          Volume
+        </label>
         <Slider
-          inputId="volume-slider"
+          id="volume-slider"
           value={volume}
           min={0}
           max={100}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "primereact/button";
 import { SPOTIFY_CLIENT_ID, SPOTIFY_PLAYER_NAME } from "./config/spotify";
 import {
@@ -14,6 +14,7 @@ import {
 } from "./services/spotifyAuth";
 import {
   getCurrentProfile,
+  getPlaybackDevices,
   playUrisOnDevice,
   searchTracks,
   transferPlaybackToDevice,
@@ -25,6 +26,8 @@ import { SearchPanel } from "./components/SearchPanel";
 import { StatusMessage } from "./components/StatusMessage";
 
 const initialSession = loadAuthSession();
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function buildReadableTrack(state) {
   if (!state?.track_window?.current_track) {
@@ -41,36 +44,76 @@ function buildReadableTrack(state) {
   };
 }
 
-function deriveErrorType(message) {
-  const text = (message || "").toLowerCase();
-  if (text.includes("token")) return "token";
-  if (text.includes("autoplay")) return "autoplay";
+function debugEvent(type, payload) {
+  console.info(`[spotify-debug:${type}]`, payload ?? "");
+}
+
+function classifyError(message = "") {
+  const text = message.toLowerCase();
+  if (text.includes("token") || text.includes("401")) return "token";
+  if (text.includes("autoplay") || text.includes("user interaction"))
+    return "autoplay";
   if (text.includes("premium") || text.includes("restricted")) return "premium";
-  if (text.includes("device") || text.includes("inactive")) return "device";
+  if (
+    text.includes("device") ||
+    text.includes("inactive") ||
+    text.includes("not found")
+  )
+    return "device";
   return "generic";
+}
+
+function sdkErrorHint(type) {
+  switch (type) {
+    case "authentication_error":
+      return "token";
+    case "account_error":
+      return "account";
+    case "playback_error":
+      return "playback";
+    case "initialization_error":
+      return "init";
+    default:
+      return "generic";
+  }
+}
+
+function toSafeMessage(err) {
+  return err?.message || String(err);
+}
+
+function isAutoplayBlockedMessage(message = "") {
+  const text = message.toLowerCase();
+  return (
+    text.includes("autoplay") ||
+    text.includes("blocked") ||
+    text.includes("user interaction")
+  );
 }
 
 function App() {
   const [session, setSession] = useState(initialSession);
   const sessionRef = useRef(initialSession);
+  const playerRef = useRef(null);
+  const readyWaiterRef = useRef(null);
+  const bootstrapRef = useRef(null);
 
   const [userName, setUserName] = useState("");
   const [isPremium, setIsPremium] = useState(false);
 
   const [player, setPlayer] = useState(null);
+  const [tracks, setTracks] = useState([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [playerState, setPlayerState] = useState(null);
   const [deviceId, setDeviceId] = useState("");
   const [connectedDeviceId, setConnectedDeviceId] = useState("");
-
-  const [searchQuery, setSearchQuery] = useState("");
-  const [tracks, setTracks] = useState([]);
-  const [playerState, setPlayerState] = useState(null);
-
-  const [searchLoading, setSearchLoading] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState({ type: "info", text: "" });
   const [volume, setVolume] = useState(50);
 
+  const [searchLoading, setSearchLoading] = useState(false);
   const [playbackLoading, setPlaybackLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState({ type: "info", text: "" });
+  const playbackCommandRef = useRef(0);
 
   useEffect(() => {
     sessionRef.current = session;
@@ -83,6 +126,38 @@ function App() {
   const clearStatus = useCallback(() => {
     setMessage((current) => ({ ...current, text: "" }));
   }, []);
+
+  const waitForReadyDeviceEvent = useCallback(() => {
+    if (connectedDeviceId || deviceId) {
+      return Promise.resolve(connectedDeviceId || deviceId);
+    }
+
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        if (readyWaiterRef.current) {
+          readyWaiterRef.current = null;
+        }
+        reject(new Error("Web Playback SDK ready event timeout."));
+      }, 12_000);
+
+      readyWaiterRef.current = {
+        resolve: (resolvedId) => {
+          clearTimeout(timeout);
+          if (readyWaiterRef.current) {
+            readyWaiterRef.current = null;
+          }
+          resolve(resolvedId);
+        },
+        reject: (reason) => {
+          clearTimeout(timeout);
+          if (readyWaiterRef.current) {
+            readyWaiterRef.current = null;
+          }
+          reject(reason);
+        },
+      };
+    });
+  }, [connectedDeviceId, deviceId]);
 
   const ensureFreshToken = useCallback(async () => {
     const current = sessionRef.current;
@@ -99,9 +174,8 @@ function App() {
       const refreshed = await refreshAccessToken(current.refresh_token);
       saveAuthSession(refreshed);
       setSession(refreshed);
-      setStatus("info", "Session refreshed.");
       return refreshed.access_token;
-    } catch (err) {
+    } catch {
       setStatus("error", "Session expired. Please log in again.");
       clearAuthSession();
       setSession(null);
@@ -109,11 +183,19 @@ function App() {
     }
   }, [setStatus]);
 
+  const clearPlayerState = useCallback(() => {
+    setPlayer(null);
+    playerRef.current = null;
+    setDeviceId("");
+    setConnectedDeviceId("");
+    bootstrapRef.current = null;
+  }, []);
+
   const logout = useCallback(() => {
-    if (player) {
-      destroyPlayer(player);
-      setPlayer(null);
+    if (playerRef.current) {
+      destroyPlayer(playerRef.current);
     }
+    clearPlayerState();
     clearAuthSession();
     setSession(null);
     setUserName("");
@@ -121,10 +203,307 @@ function App() {
     setTracks([]);
     setSearchQuery("");
     setPlayerState(null);
-    setDeviceId("");
-    setConnectedDeviceId("");
     setStatus("info", "Logged out.");
-  }, [player, setStatus]);
+  }, [clearPlayerState, setStatus]);
+
+  const waitForDeviceInConnect = useCallback(
+    async (
+      token,
+      targetDeviceId,
+      { requireActive = false, maxAttempts = 20, retryDelay = 300 } = {},
+    ) => {
+      for (let i = 0; i < maxAttempts; i += 1) {
+        try {
+          const devicesResp = await getPlaybackDevices(token);
+          const devices = devicesResp?.devices || [];
+          const matched = devices.find((item) => item.id === targetDeviceId);
+          debugEvent("devices.poll", {
+            attempt: i + 1,
+            targetDeviceId,
+            found: Boolean(matched),
+            size: devices.length,
+          });
+
+          if (
+            matched &&
+            !matched.is_restricted &&
+            (!requireActive || matched.is_active)
+          ) {
+            return matched;
+          }
+        } catch (err) {
+          debugEvent("devices.poll.error", { error: toSafeMessage(err) });
+          if (err?.status === 401) {
+            throw err;
+          }
+        }
+
+        await sleep(retryDelay);
+      }
+      return null;
+    },
+    [],
+  );
+
+  const bootstrapPlayer = useCallback(async () => {
+    if (playerRef.current && connectedDeviceId) {
+      const token = sessionRef.current?.access_token;
+      return { player: playerRef.current, deviceId: connectedDeviceId, token };
+    }
+
+    if (bootstrapRef.current) {
+      debugEvent("sdk.bootstrap.pending", {
+        connectedDeviceId,
+        hasPlayer: Boolean(playerRef.current),
+      });
+      return bootstrapRef.current;
+    }
+
+    const run = async () => {
+      const token = await ensureFreshToken();
+      if (!token) return null;
+
+      if (playerRef.current) {
+        debugEvent("sdk.player.recreate", "destroying stale player");
+        destroyPlayer(playerRef.current);
+        clearPlayerState();
+      }
+
+      setStatus(
+        "info",
+        "Loading Spotify Web Playback SDK and creating player.",
+      );
+      const readyPromise = waitForReadyDeviceEvent();
+
+      const newPlayer = await createPlayer({
+        name: SPOTIFY_PLAYER_NAME,
+        getOAuthToken: async () => {
+          const fresh = await ensureFreshToken();
+          return fresh || "";
+        },
+        onReady: (id) => {
+          debugEvent("sdk.ready", { deviceId: id });
+          setDeviceId(id);
+          setConnectedDeviceId(id);
+          if (readyWaiterRef.current) {
+            readyWaiterRef.current.resolve(id);
+          }
+          setStatus("info", "Web playback device is ready.");
+        },
+        onNotReady: ({ device_id: id }) => {
+          debugEvent("sdk.not_ready", { deviceId: id });
+          if (readyWaiterRef.current) {
+            readyWaiterRef.current.reject(
+              new Error("SDK device became not ready during bootstrap."),
+            );
+          }
+          if (connectedDeviceId === id || deviceId === id) {
+            setConnectedDeviceId("");
+            setDeviceId("");
+          }
+          setStatus("warning", "Web playback device became inactive.");
+        },
+        onState: (state) => {
+          if (!state) {
+            setPlayerState(null);
+            return;
+          }
+          const track = buildReadableTrack(state);
+          setPlayerState({
+            track,
+            paused: state.paused,
+            position_ms: state.position,
+            duration_ms: track?.duration_ms || 0,
+          });
+        },
+        onDeviceError: (payload) => {
+          const type = payload?.type;
+          const messageText = payload?.message || "Playback SDK error.";
+          debugEvent("sdk.error", { type, message: messageText });
+
+          const normalizedType = sdkErrorHint(type);
+          if (normalizedType === "token") {
+            setStatus("error", "Playback SDK auth expired. Re-log in.");
+          } else if (type === "account_error") {
+            setStatus("error", `Account error: ${messageText}`);
+          } else if (type === "playback_error") {
+            if (isAutoplayBlockedMessage(messageText)) {
+              setStatus(
+                "warning",
+                "Browser blocked playback. Interact with the page and retry.",
+              );
+            } else {
+              setStatus("error", `SDK playback error: ${messageText}`);
+            }
+          } else if (type === "initialization_error") {
+            setStatus("error", `SDK init error: ${messageText}`);
+          } else {
+            setStatus("error", messageText);
+          }
+        },
+      });
+
+      setPlayer(newPlayer);
+      playerRef.current = newPlayer;
+
+      const readyId = await readyPromise;
+      debugEvent("sdk.bootstrap.ready", { deviceId: readyId });
+
+      const registered = await waitForDeviceInConnect(token, readyId, {
+        requireActive: false,
+        maxAttempts: 25,
+        retryDelay: 250,
+      });
+
+      if (!registered) {
+        const reason = "Web playback device not visible in Spotify Connect.";
+        debugEvent("sdk.bootstrap.failed", { reason, readyId });
+        throw new Error(reason);
+      }
+
+      setConnectedDeviceId(registered.id);
+      setDeviceId(registered.id);
+      return { player: newPlayer, deviceId: registered.id, token };
+    };
+
+    bootstrapRef.current = run();
+    try {
+      return await bootstrapRef.current;
+    } finally {
+      bootstrapRef.current = null;
+    }
+  }, [
+    clearPlayerState,
+    connectedDeviceId,
+    deviceId,
+    ensureFreshToken,
+    setStatus,
+    waitForDeviceInConnect,
+    waitForReadyDeviceEvent,
+  ]);
+
+  const transferToDevice = useCallback(
+    async (token, targetDeviceId) => {
+      debugEvent("transfer.start", { deviceId: targetDeviceId });
+      const attempts = 3;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          await transferPlaybackToDevice(token, targetDeviceId, false);
+          debugEvent("transfer.ok", {
+            deviceId: targetDeviceId,
+            attempt: attempt + 1,
+          });
+          return true;
+        } catch (err) {
+          debugEvent("transfer.failed", {
+            attempt: attempt + 1,
+            status: err?.status,
+            message: toSafeMessage(err),
+          });
+          if (err?.status === 404 && attempt + 1 < attempts) {
+            setStatus("warning", "Transfer pending. Retrying.");
+            await sleep(700);
+            continue;
+          }
+          if (
+            err?.status === 403 &&
+            /account|restricted|premium/i.test(toSafeMessage(err))
+          ) {
+            throw new Error("Transfer blocked for this account.");
+          }
+          throw err;
+        }
+      }
+      return false;
+    },
+    [setStatus],
+  );
+
+  const startPlaybackOnDevice = useCallback(
+    async (token, targetDeviceId, uri) => {
+      const attempts = 3;
+      for (let attempt = 0; attempt < attempts; attempt += 1) {
+        try {
+          await playUrisOnDevice(token, {
+            deviceId: targetDeviceId,
+            uris: [uri],
+          });
+          setStatus("info", "Playback started in browser.");
+          return;
+        } catch (err) {
+          debugEvent("play.failed", {
+            attempt: attempt + 1,
+            status: err?.status,
+            message: toSafeMessage(err),
+          });
+          if (err?.status === 404 && attempt + 1 < attempts) {
+            setStatus(
+              "warning",
+              "Play request raced device activation. Re-transferring and retrying.",
+            );
+            try {
+              await transferToDevice(token, targetDeviceId);
+            } catch {
+              // Keep going with a second play attempt and surface the final error if it fails.
+            }
+            await sleep(700);
+            continue;
+          }
+          if (err?.status === 401) {
+            const refreshed = await ensureFreshToken();
+            if (refreshed) {
+              return startPlaybackOnDevice(refreshed, targetDeviceId, uri);
+            }
+          }
+          if (
+            err?.status === 403 &&
+            /premium|subscription|restricted/i.test(toSafeMessage(err))
+          ) {
+            throw new Error("Playback requires Premium.");
+          }
+          throw err;
+        }
+      }
+      throw new Error("Unable to start playback.");
+    },
+    [ensureFreshToken, setStatus, transferToDevice],
+  );
+
+  const ensureActiveWebDevice = useCallback(
+    async (token, startDeviceId) => {
+      debugEvent("ensure.active.check", { deviceId: startDeviceId });
+      const registered = await waitForDeviceInConnect(token, startDeviceId, {
+        requireActive: true,
+        maxAttempts: 24,
+        retryDelay: 300,
+      });
+      if (
+        registered &&
+        registered.id === startDeviceId &&
+        registered.is_active
+      ) {
+        debugEvent("ensure.active.fast", { deviceId: startDeviceId });
+        return registered.id;
+      }
+
+      await transferToDevice(token, startDeviceId);
+
+      const activated = await waitForDeviceInConnect(token, startDeviceId, {
+        requireActive: true,
+        maxAttempts: 24,
+        retryDelay: 300,
+      });
+      if (!activated) {
+        debugEvent("ensure.active.failed", { deviceId: startDeviceId });
+        throw new Error(
+          "Could not make browser device active in Spotify Connect.",
+        );
+      }
+      debugEvent("ensure.active.ok", { deviceId: activated.id });
+      return activated.id;
+    },
+    [waitForDeviceInConnect, transferToDevice],
+  );
 
   const handleSearchCallback = useCallback(
     async (event) => {
@@ -143,72 +522,147 @@ function App() {
         const results = await searchTracks(token, searchQuery);
         setTracks(results);
       } catch (err) {
-        if (err.status === 401) {
+        if (err?.status === 401) {
           setStatus("error", "Session expired. Please log in again.");
           logout();
         } else {
-          setStatus("error", `Search failed: ${err.message}`);
+          setStatus("error", `Search failed: ${toSafeMessage(err)}`);
         }
       } finally {
         setSearchLoading(false);
       }
     },
-    [searchQuery, clearStatus, ensureFreshToken, logout, setStatus],
+    [clearStatus, ensureFreshToken, logout, searchQuery, setStatus],
   );
 
   const handlePlaySelection = useCallback(
     async (uri) => {
+      const commandId = ++playbackCommandRef.current;
       clearStatus();
       setPlaybackLoading(true);
-      if (
-        !sessionRef.current ||
-        !isPremium ||
-        !deviceId ||
-        !connectedDeviceId
-      ) {
+
+      if (!sessionRef.current || !isPremium) {
         setStatus(
           "error",
-          "No active web playback device. Login, wait for device ready, then retry.",
+          "No active session or non-premium account. Re-login and try again.",
         );
         setPlaybackLoading(false);
         return;
       }
 
-      try {
-        const token = await ensureFreshToken();
-        if (!token) return;
+      const safeReturn = (message, type = "error") => {
+        if (commandId !== playbackCommandRef.current) return;
+        if (message) setStatus(type, message);
+      };
 
-        await transferPlaybackToDevice(token, deviceId);
-        await playUrisOnDevice(token, { deviceId, uris: [uri] });
-        setConnectedDeviceId(deviceId);
+      try {
+        const bootstrap = await bootstrapPlayer();
+        if (!bootstrap) {
+          safeReturn("Playback device initialization failed.", "error");
+          return;
+        }
+
+        const currentToken = await ensureFreshToken();
+        if (!currentToken) {
+          safeReturn("Session expired. Please log in again.", "error");
+          return;
+        }
+
+        const connected = await ensureActiveWebDevice(
+          currentToken,
+          bootstrap.deviceId,
+        );
+        if (commandId !== playbackCommandRef.current) return;
+        setConnectedDeviceId(connected);
+        setDeviceId(connected);
+        debugEvent("play.transfer.complete", { deviceId: connected });
+
+        await startPlaybackOnDevice(currentToken, connected, uri);
+        if (commandId !== playbackCommandRef.current) return;
+        setConnectedDeviceId(connected);
+        setDeviceId(connected);
       } catch (err) {
-        const category = deriveErrorType(err.message);
-        if (category === "token") {
-          setStatus("error", "Session expired. Please log in again.");
-          logout();
-        } else if (category === "autoplay") {
-          setStatus(
+        const status = err?.status;
+        const messageText = toSafeMessage(err);
+
+        if (status === 401) {
+          safeReturn(
+            "Session expired. Refreshing token and retrying once.",
+            "error",
+          );
+          try {
+            const token = await ensureFreshToken();
+            if (token) {
+              const bootstrap = await bootstrapPlayer();
+              if (bootstrap) {
+                const connected = await ensureActiveWebDevice(
+                  token,
+                  bootstrap.deviceId,
+                );
+                if (commandId === playbackCommandRef.current) {
+                  await startPlaybackOnDevice(token, connected, uri);
+                  setStatus("info", "Playback started in browser.");
+                  setConnectedDeviceId(connected);
+                  setDeviceId(connected);
+                }
+                return;
+              }
+            }
+          } catch (retryErr) {
+            if (retryErr?.status === 401) {
+              safeReturn("Session expired. Please log in again.", "error");
+              logout();
+              return;
+            }
+          }
+        }
+
+        if (status === 404) {
+          safeReturn(
+            "No active Spotify Connect web device found. Open tab with SDK player and wait for READY, then retry.",
+            "error",
+          );
+          return;
+        }
+
+        if (isAutoplayBlockedMessage(messageText)) {
+          safeReturn(
+            "Playback blocked by browser autoplay policy. Start from a user gesture.",
             "warning",
-            "Playback blocked by browser autoplay rules. Start with a user click.",
           );
-        } else if (category === "device") {
-          setStatus(
+          return;
+        }
+
+        const kind = classifyError(messageText);
+        if (kind === "device") {
+          safeReturn(
+            "No active web playback device registered. Wait for SDK ready and retry.",
             "error",
-            "Active web device not ready yet. Wait a second and retry.",
           );
-        } else if (category === "premium") {
-          setStatus(
-            "error",
-            "Your account is not Premium. Playback is premium-only.",
-          );
+        } else if (kind === "premium") {
+          safeReturn("Playback requires a Premium Spotify account.", "error");
+        } else if (kind === "token") {
+          safeReturn("Session expired. Please log in again.", "error");
+          logout();
         } else {
-          setStatus("error", `Could not start playback: ${err.message}`);
+          safeReturn(`Could not start playback: ${messageText}`, "error");
         }
       } finally {
-        setPlaybackLoading(false);
+        if (commandId === playbackCommandRef.current) {
+          setPlaybackLoading(false);
+        }
       }
     },
-    [clearStatus, deviceId, ensureFreshToken, isPremium, logout, setStatus],
+    [
+      clearStatus,
+      ensureActiveWebDevice,
+      ensureFreshToken,
+      isPremium,
+      logout,
+      setStatus,
+      startPlaybackOnDevice,
+      bootstrapPlayer,
+    ],
   );
 
   const handleTogglePlay = useCallback(async () => {
@@ -220,7 +674,7 @@ function App() {
     try {
       await player.togglePlay();
     } catch (err) {
-      setStatus("error", err.message || "Could not toggle playback.");
+      setStatus("error", toSafeMessage(err));
     }
   }, [connectedDeviceId, player, setStatus]);
 
@@ -229,7 +683,7 @@ function App() {
     try {
       await player.previousTrack();
     } catch (err) {
-      setStatus("error", err.message || "Could not skip previous.");
+      setStatus("error", toSafeMessage(err));
     }
   }, [player, setStatus]);
 
@@ -238,7 +692,7 @@ function App() {
     try {
       await player.nextTrack();
     } catch (err) {
-      setStatus("error", err.message || "Could not skip next.");
+      setStatus("error", toSafeMessage(err));
     }
   }, [player, setStatus]);
 
@@ -248,7 +702,7 @@ function App() {
       try {
         await player.seek(value);
       } catch (err) {
-        setStatus("error", err.message || "Seek failed.");
+        setStatus("error", toSafeMessage(err));
       }
     },
     [player, playerState, setStatus],
@@ -262,44 +716,10 @@ function App() {
       try {
         await player.setVolume(value / 100);
       } catch (err) {
-        setStatus("error", err.message || "Volume update failed.");
+        setStatus("error", toSafeMessage(err));
       }
     },
     [player, setStatus],
-  );
-
-  const onPlayerStateChange = useCallback((state) => {
-    if (!state) {
-      setPlayerState(null);
-      return;
-    }
-
-    const track = buildReadableTrack(state);
-    setPlayerState({
-      track,
-      paused: state.paused,
-      position_ms: state.position,
-      duration_ms: track?.duration_ms || 0,
-    });
-  }, []);
-
-  const onPlayerError = useCallback(
-    (payload) => {
-      const errorType = deriveErrorType(payload?.message);
-      if (errorType === "token") {
-        setStatus("error", "Authentication for player expired. Refreshing...");
-        return;
-      }
-      if (errorType === "autoplay") {
-        setStatus(
-          "warning",
-          "Browser blocked autoplay. Interact with page controls once and retry.",
-        );
-        return;
-      }
-      setStatus("error", payload?.message || "Playback SDK error.");
-    },
-    [setStatus],
   );
 
   const login = useCallback(async () => {
@@ -315,7 +735,7 @@ function App() {
       persistPkceState({ state, codeVerifier });
       window.location.assign(authUrl);
     } catch (err) {
-      setStatus("error", err.message || "Failed to start login.");
+      setStatus("error", toSafeMessage(err));
       setBusy(false);
     }
   }, [setStatus]);
@@ -324,9 +744,7 @@ function App() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     const state = params.get("state");
-    if (!code) {
-      return;
-    }
+    if (!code) return;
 
     (async () => {
       const saved = consumePkceState();
@@ -346,7 +764,7 @@ function App() {
         setSession(newSession);
         setStatus("info", "Login successful.");
       } catch (err) {
-        setStatus("error", err.message || "Could not complete login.");
+        setStatus("error", toSafeMessage(err));
       } finally {
         window.history.replaceState(
           {},
@@ -360,7 +778,6 @@ function App() {
 
   useEffect(() => {
     let mounted = true;
-
     (async () => {
       if (!session?.access_token) {
         setUserName("");
@@ -374,8 +791,9 @@ function App() {
         const profile = await getCurrentProfile(token);
         if (!mounted) return;
         setUserName(profile?.display_name || profile?.id || "Unknown user");
-        setIsPremium(profile?.product === "premium");
-        if (profile?.product !== "premium") {
+        const premium = profile?.product === "premium";
+        setIsPremium(premium);
+        if (!premium) {
           setStatus(
             "error",
             "Playback requires Spotify Premium. You can still search tracks.",
@@ -388,7 +806,7 @@ function App() {
           setStatus("error", "Session expired. Please log in again.");
           logout();
         } else {
-          setStatus("error", err.message || "Failed to read profile.");
+          setStatus("error", err?.message || "Failed to read profile.");
         }
       }
     })();
@@ -396,75 +814,54 @@ function App() {
     return () => {
       mounted = false;
     };
-  }, [session, ensureFreshToken, clearStatus, logout, setStatus]);
+  }, [logout, clearStatus, ensureFreshToken, setStatus, session]);
 
   useEffect(() => {
     if (!session || !isPremium) {
-      if (player) {
-        destroyPlayer(player);
-        setPlayer(null);
+      if (playerRef.current) {
+        destroyPlayer(playerRef.current);
       }
-      setConnectedDeviceId("");
-      setDeviceId("");
+      clearPlayerState();
       return;
     }
 
-    if (player) return;
-    let activePlayer = null;
-
-    const initPlayer = async () => {
+    let cancelled = false;
+    (async () => {
+      if (playerRef.current && connectedDeviceId) return;
+      if (bootstrapRef.current) return;
       try {
-        activePlayer = await createPlayer({
-          name: SPOTIFY_PLAYER_NAME,
-          getOAuthToken: async () => {
-            const token = await ensureFreshToken();
-            return token || "";
-          },
-          onReady: async (id) => {
-            setDeviceId(id);
-            setConnectedDeviceId(id);
-            setStatus("info", "Web playback device ready.");
-            try {
-              const token = await ensureFreshToken();
-              if (!token) return;
-              await transferPlaybackToDevice(token, id);
-            } catch (err) {
-              setStatus(
-                "warning",
-                "Connected, but transfer to web device failed. You can still use search.",
-              );
-            }
-          },
-          onNotReady: () => {
-            setConnectedDeviceId("");
-            setStatus("warning", "Device disconnected.");
-          },
-          onState: onPlayerStateChange,
-          onDeviceError,
-        });
-
-        setPlayer(activePlayer);
+        const bootstrap = await bootstrapPlayer();
+        if (bootstrap && !cancelled) {
+          debugEvent("bootstrap.auto", {
+            connectedDeviceId: bootstrap.deviceId,
+          });
+        }
       } catch (err) {
-        setStatus("error", err.message || "Could not init Spotify player.");
+        if (cancelled) return;
+        debugEvent("bootstrap.auto.error", { error: toSafeMessage(err) });
+        setStatus(
+          "error",
+          `Could not initialize playback: ${toSafeMessage(err)}`,
+        );
       }
-    };
-
-    initPlayer();
+    })();
 
     return () => {
-      if (activePlayer) {
-        destroyPlayer(activePlayer);
-      }
+      cancelled = true;
     };
   }, [
-    session,
+    bootstrapPlayer,
+    clearPlayerState,
     isPremium,
-    player,
-    onPlayerStateChange,
-    onPlayerError,
-    ensureFreshToken,
+    session,
+    connectedDeviceId,
     setStatus,
   ]);
+
+  const playerPanelConnected = useMemo(
+    () => Boolean(connectedDeviceId),
+    [connectedDeviceId],
+  );
 
   return (
     <main className="page">
@@ -491,7 +888,7 @@ function App() {
         />
 
         <PlayerPanel
-          connected={Boolean(connectedDeviceId)}
+          connected={playerPanelConnected}
           state={playerState}
           onTogglePlay={handleTogglePlay}
           onPrevious={handlePrev}
@@ -502,7 +899,7 @@ function App() {
         />
 
         <Button
-          label="Refresh track/product state"
+          label="Refresh account"
           icon="pi pi-refresh"
           severity="secondary"
           size="small"
@@ -523,8 +920,7 @@ function App() {
         />
 
         <p className="note">
-          This app is Spotify-premium only, browser playback only, and does not
-          cache or download audio.
+          This app uses Spotify Web Playback SDK + PKCE auth. Premium required.
         </p>
       </section>
     </main>
