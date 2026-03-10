@@ -1,25 +1,16 @@
-import { Button } from "primereact/button";
-import { Slider } from "primereact/slider";
+import { Button } from 'primereact/button';
+import { Slider } from 'primereact/slider';
 
 function formatTime(ms) {
   const total = Math.max(0, ms || 0);
   const mins = Math.floor(total / 60000);
   const secs = Math.floor((total % 60000) / 1000)
     .toString()
-    .padStart(2, "0");
+    .padStart(2, '0');
   return `${mins}:${secs}`;
 }
 
-export function PlayerPanel({
-  connected,
-  state,
-  onTogglePlay,
-  onPrevious,
-  onNext,
-  onSeek,
-  onVolume,
-  volume,
-}) {
+export function PlayerPanel({ connected, state, onTogglePlay, onPrevious, onNext, onSeek, onVolume, volume }) {
   const track = state?.track;
 
   return (
@@ -47,19 +38,13 @@ export function PlayerPanel({
           size="small"
         />
         <Button
-          icon={state?.paused ? "pi pi-play" : "pi pi-pause"}
+          icon={state?.paused ? 'pi pi-play' : 'pi pi-pause'}
           onClick={onTogglePlay}
           disabled={!connected || !track}
-          aria-label={state?.paused ? "Play" : "Pause"}
+          aria-label={state?.paused ? 'Play' : 'Pause'}
           size="small"
         />
-        <Button
-          icon="pi pi-forward"
-          onClick={onNext}
-          disabled={!connected}
-          aria-label="Next track"
-          size="small"
-        />
+        <Button icon="pi pi-forward" onClick={onNext} disabled={!connected} aria-label="Next track" size="small" />
       </div>
 
       <div className="control-row">

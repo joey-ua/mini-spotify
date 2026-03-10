@@ -3,7 +3,7 @@ import {
   SPOTIFY_TOKEN_URL,
   SPOTIFY_CLIENT_ID,
   SPOTIFY_REDIRECT_URI,
-  SPOTIFY_SCOPES
+  SPOTIFY_SCOPES,
 } from '../config/spotify';
 
 const AUTH_STORAGE_KEY = 'mini_spotify_auth';
@@ -44,8 +44,8 @@ export async function buildAuthRedirect() {
         redirect_uri: SPOTIFY_REDIRECT_URI,
         code_challenge_method: 'S256',
         code_challenge: codeChallenge,
-        state
-      }).toString()
+        state,
+      }).toString(),
   };
 }
 
@@ -72,7 +72,7 @@ function normalizeToken(data, refreshTokenOverride) {
     token_type: data.token_type || 'Bearer',
     scope: data.scope || '',
     expires_in: data.expires_in || 0,
-    expires_at: now + (data.expires_in || 0) * 1000
+    expires_at: now + (data.expires_in || 0) * 1000,
   };
 }
 
@@ -112,8 +112,8 @@ export async function exchangeAuthCode(code, codeVerifier) {
       grant_type: 'authorization_code',
       code,
       redirect_uri: SPOTIFY_REDIRECT_URI,
-      code_verifier: codeVerifier
-    })
+      code_verifier: codeVerifier,
+    }),
   });
 
   const data = await response.json().catch(() => ({}));
@@ -128,8 +128,8 @@ export async function refreshAccessToken(refreshToken) {
     body: new URLSearchParams({
       client_id: SPOTIFY_CLIENT_ID,
       grant_type: 'refresh_token',
-      refresh_token: refreshToken
-    })
+      refresh_token: refreshToken,
+    }),
   });
 
   const data = await response.json().catch(() => ({}));

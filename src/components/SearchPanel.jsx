@@ -1,37 +1,25 @@
-import { Button } from "primereact/button";
-import { InputText } from "primereact/inputtext";
+import { Button } from 'primereact/button';
+import { InputText } from 'primereact/inputtext';
 
 function trackTime(valueMs) {
   const mins = Math.floor(valueMs / 60000);
   const secs = Math.floor((valueMs % 60000) / 1000)
     .toString()
-    .padStart(2, "0");
+    .padStart(2, '0');
   return `${mins}:${secs}`;
 }
 
-function AlbumCard({
-  album,
-  disabled,
-  onPlayTrack,
-  onSelectAlbum,
-  isSelected,
-}) {
+function AlbumCard({ album, disabled, onPlayTrack, onSelectAlbum, isSelected }) {
   return (
-    <li className={`album-row${isSelected ? " is-selected" : ""}`}>
-      <img
-        src={album.image}
-        alt=""
-        className="album-cover"
-        width="56"
-        height="56"
-      />
+    <li className={`album-row${isSelected ? ' is-selected' : ''}`}>
+      <img src={album.image} alt="" className="album-cover" width="56" height="56" />
       <div className="track-meta">
         <div>
           <strong>{album.name}</strong>
         </div>
         <div>{album.artist}</div>
         <div className="small">
-          {album.year || "—"} · {album.total_tracks} tracks
+          {album.year || '—'} · {album.total_tracks} tracks
         </div>
       </div>
       <Button
@@ -109,8 +97,7 @@ export function SearchPanel({
           <ul>
             {selectedAlbumTracks.map((track, index) => (
               <li key={track.id} className="small">
-                {index + 1}. {track.name} · {track.artist} ·{" "}
-                {trackTime(track.duration_ms)}
+                {index + 1}. {track.name} · {track.artist} · {trackTime(track.duration_ms)}
               </li>
             ))}
           </ul>
