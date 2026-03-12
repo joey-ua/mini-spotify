@@ -10,6 +10,7 @@ export const HomePage = () => {
     hasSession,
     selectedAlbum,
     selectedAlbumTracks,
+    clearSelectedAlbum,
     searchLoading,
     searchQuery,
     setSearchQuery,
@@ -49,8 +50,11 @@ export const HomePage = () => {
         onSearch={handleSearchCallback}
         onSelectAlbum={handleSelectAlbum}
         onPlayAlbum={handlePlaySelection}
+        onPlayTrack={handlePlaySelection}
+        activeTrackUri={playerState?.track?.uri}
         selectedAlbum={selectedAlbum}
         selectedAlbumTracks={selectedAlbumTracks}
+        onCloseAlbum={clearSelectedAlbum}
         disabled={searchLoading || playbackLoading}
         hasSession={hasSession}
         loading={searchLoading}

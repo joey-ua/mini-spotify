@@ -11,7 +11,7 @@ export const BottomNav = ({ currentTab }) => {
   ];
 
   return (
-    <nav className="absolute inset-x-0 bottom-0 z-30 border-t border-zinc-900 bg-black/95 px-4 py-3 backdrop-blur">
+    <nav className="absolute inset-x-0 bottom-0 z-30 border-t border-zinc-900 bg-black/95 p-4 backdrop-blur">
       <div className="grid grid-cols-3 gap-2">
         {items.map((item) => (
           <NavTile key={item.key} active={item.key === currentTab} label={item.label} icon={item.icon} to={item.path} />

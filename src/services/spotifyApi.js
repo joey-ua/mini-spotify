@@ -67,11 +67,13 @@ export const getAlbumDetails = async (token, albumId) => {
     total_tracks: data.total_tracks || 0,
     image: data.images?.[0]?.url || '',
     tracks:
-      data.tracks?.items?.map((track) => ({
+      data.tracks?.items?.map((track, index) => ({
         id: track.id,
         name: track.name,
         artist: track.artists?.map((artist) => artist.name).join(', ') || 'Unknown Artist',
         duration_ms: track.duration_ms || 0,
+        uri: track.uri || '',
+        position: index,
       })) || [],
   };
 };
@@ -99,9 +101,15 @@ export const playUrisOnDevice = async (token, { deviceId, uris }) => {
   return apiPut(endpoint, token, { uris });
 };
 
-export const playContextOnDevice = async (token, { deviceId, context_uri }) => {
+export const playContextOnDevice = async (token, { deviceId, context_uri, offset }) => {
   const endpoint = deviceId
     ? `/me/player/play?${new URLSearchParams({ device_id: deviceId }).toString()}`
     : '/me/player/play';
-  return apiPut(endpoint, token, { context_uri });
+
+  const payload = { context_uri };
+  if (offset != null) {
+    payload.offset = offset;
+  }
+
+  return apiPut(endpoint, token, payload);
 };

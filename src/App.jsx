@@ -257,6 +257,11 @@ const App = ({ children }) => {
     notify('info', 'Logged out.');
   }, [clearPlayerState, notify]);
 
+  const clearSelectedAlbum = useCallback(() => {
+    setSelectedAlbum(null);
+    setSelectedAlbumTracks([]);
+  }, []);
+
   const waitForDeviceInConnect = useCallback(
     async (token, targetDeviceId, { requireActive = false, maxAttempts = 20, retryDelay = 300 } = {}) => {
       for (let i = 0; i < maxAttempts; i += 1) {
@@ -452,13 +457,14 @@ const App = ({ children }) => {
   );
 
   const startContextPlaybackOnDevice = useCallback(
-    async (token, targetDeviceId, contextUri) => {
+    async (token, targetDeviceId, contextUri, offset) => {
       const attempts = 3;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
           await playContextOnDevice(token, {
             deviceId: targetDeviceId,
             context_uri: contextUri,
+            offset,
           });
           notify('success', 'Playback started in browser.');
           return;
@@ -482,7 +488,7 @@ const App = ({ children }) => {
           if (err?.status === 401) {
             const refreshed = await ensureFreshToken();
             if (refreshed) {
-              return startContextPlaybackOnDevice(refreshed, targetDeviceId, contextUri);
+              return startContextPlaybackOnDevice(refreshed, targetDeviceId, contextUri, offset);
             }
           }
           if (err?.status === 403 && /premium|subscription|restricted/i.test(toSafeMessage(err))) {
@@ -613,8 +619,16 @@ const App = ({ children }) => {
   );
 
   const handlePlaySelection = useCallback(
-    async (album) => {
+    async (album, track = null) => {
       const commandId = ++playbackCommandRef.current;
+      const trackOffset = (() => {
+        if (!track) return null;
+        if (track.uri) return { uri: track.uri };
+        if (typeof track.position === 'number') return { position: track.position };
+        if (typeof track.index === 'number') return { position: track.index };
+        return null;
+      })();
+
       setPlaybackLoading(true);
       const normalizedAlbum = buildLibraryItem(album);
       const contextUri = normalizedAlbum?.uri;
@@ -657,7 +671,7 @@ const App = ({ children }) => {
 
         addToLibrary(normalizedAlbum);
 
-        await startContextPlaybackOnDevice(currentToken, connected, contextUri);
+        await startContextPlaybackOnDevice(currentToken, connected, contextUri, trackOffset);
         if (commandId !== playbackCommandRef.current) return;
         setConnectedDeviceId(connected);
         setDeviceId(connected);
@@ -674,7 +688,7 @@ const App = ({ children }) => {
               if (bootstrap) {
                 const connected = await ensureActiveWebDevice(token, bootstrap.deviceId);
                 if (commandId === playbackCommandRef.current) {
-                  await startContextPlaybackOnDevice(token, connected, contextUri);
+                  await startContextPlaybackOnDevice(token, connected, contextUri, trackOffset);
                   notify('info', 'Playback started in browser.');
                   setConnectedDeviceId(connected);
                   setDeviceId(connected);
@@ -721,18 +735,18 @@ const App = ({ children }) => {
           setPlaybackLoading(false);
         }
       }
-  },
-  [
-    addToLibrary,
-    bootstrapPlayer,
-    ensureActiveWebDevice,
-    ensureFreshToken,
-    isPremium,
-    logout,
-    notify,
-    startContextPlaybackOnDevice,
-  ]
-);
+    },
+    [
+      addToLibrary,
+      bootstrapPlayer,
+      ensureActiveWebDevice,
+      ensureFreshToken,
+      isPremium,
+      logout,
+      notify,
+      startContextPlaybackOnDevice,
+    ]
+  );
 
   const handleTogglePlay = useCallback(async () => {
     if (!player || !connectedDeviceId) {
@@ -900,6 +914,7 @@ const App = ({ children }) => {
     login,
     logout,
     playbackLoading,
+    clearSelectedAlbum,
     player,
     playerState,
     searchLoading,

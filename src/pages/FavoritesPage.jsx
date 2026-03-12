@@ -1,4 +1,4 @@
-import { AppShell, LibrarySection } from '../components/ui';
+import { AlbumDetailsModal, AppShell, LibrarySection } from '../components/ui';
 import { useSpotifyContext } from '../App';
 
 export const FavoritesPage = () => {
@@ -7,14 +7,17 @@ export const FavoritesPage = () => {
     handlePrev,
     handlePlaySelection,
     handleSelectAlbum,
+    clearSelectedAlbum,
     handleSeek,
     handleTogglePlay,
     handleVolume,
-    isPremium,
     isPlaybackReady,
     library,
     playerState,
     selectedAlbum,
+    selectedAlbumTracks,
+    searchLoading,
+    playbackLoading,
     volume,
   } = useSpotifyContext();
 
@@ -36,10 +39,16 @@ export const FavoritesPage = () => {
 
   return (
     <AppShell currentTab="library" player={player}>
-      <LibrarySection
-        albums={library}
-        onSelectAlbum={handleSelectAlbum}
-        onPlayAlbum={isPremium ? handlePlaySelection : undefined}
+      <LibrarySection albums={library} onSelectAlbum={handleSelectAlbum} onPlayAlbum={handlePlaySelection} />
+      <AlbumDetailsModal
+        album={selectedAlbum}
+        tracks={selectedAlbumTracks}
+        onPlay={handlePlaySelection}
+        onPlayTrack={handlePlaySelection}
+        activeTrackUri={playerState?.track?.uri}
+        onClose={clearSelectedAlbum}
+        disabled={searchLoading || playbackLoading}
+        loading={searchLoading}
       />
     </AppShell>
   );
