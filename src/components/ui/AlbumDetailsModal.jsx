@@ -19,20 +19,16 @@ export const AlbumDetailsModal = ({
   const isBusy = disabled || loading || playbackLoading;
 
   const playAlbum = () => {
-    if (isBusy) return;
+    if (isBusy) return null;
     onPlay?.(album);
   };
 
   const playTrack = (track) => {
-    if (isBusy) return;
+    if (isBusy) return null;
     onPlayTrack?.(album, track);
   };
 
-  const playButtonLabel = loading
-    ? 'Loading tracks…'
-    : playbackLoading
-      ? 'Starting playback…'
-      : 'Play album';
+  const playButtonLabel = loading ? 'Loading tracks…' : playbackLoading ? 'Starting playback…' : 'Play album';
 
   if (!album) return null;
 

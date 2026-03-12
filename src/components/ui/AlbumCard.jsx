@@ -24,7 +24,7 @@ export const AlbumCard = ({ album, onSelectAlbum, onPlayAlbum, disabled }) => {
       }}
       onKeyDown={(event) => {
         if (disabled || (event.key !== 'Enter' && event.key !== ' ')) {
-          return;
+          return null;
         }
 
         if (event.key === 'Enter' || event.key === ' ') {

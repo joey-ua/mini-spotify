@@ -91,6 +91,6 @@ export const createPlayer = async ({ name, getOAuthToken, onReady, onNotReady, o
 };
 
 export const destroyPlayer = (player) => {
-  if (!player) return;
+  if (!player) return null;
   player.disconnect();
 };

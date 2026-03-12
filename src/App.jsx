@@ -349,7 +349,7 @@ const App = ({ children }) => {
         onState: (state) => {
           if (!state) {
             setPlayerState(null);
-            return;
+            return null;
           }
           const track = buildReadableTrack(state);
           setPlayerState({
@@ -467,7 +467,7 @@ const App = ({ children }) => {
             offset,
           });
           notify('success', 'Playback started in browser.');
-          return;
+          return null;
         } catch (err) {
           debugEvent('play.failed', {
             attempt: attempt + 1,
@@ -535,16 +535,16 @@ const App = ({ children }) => {
   const handleSearch = useCallback(
     async (query) => {
       const trimmedQuery = (query || '').trim();
-      if (!trimmedQuery) return;
+      if (!trimmedQuery) return null;
       if (!sessionRef.current) {
         notify('error', 'Log in first to search.');
-        return;
+        return null;
       }
 
       setSearchLoading(true);
       try {
         const token = await ensureFreshToken();
-        if (!token) return;
+        if (!token) return null;
         const results = await searchAlbums(token, trimmedQuery);
         setAlbums(results.map(buildLibraryItem));
         setSelectedAlbum(null);
@@ -575,7 +575,7 @@ const App = ({ children }) => {
     async (album) => {
       if (!album?.id || !sessionRef.current) {
         notify('error', 'Select a valid album.');
-        return;
+        return null;
       }
 
       const normalizedAlbum = buildLibraryItem(album);
@@ -585,7 +585,7 @@ const App = ({ children }) => {
 
       try {
         const token = await ensureFreshToken();
-        if (!token) return;
+        if (!token) return null;
         const details = await getAlbumDetails(token, album.id);
         setSelectedAlbum((current) =>
           current
@@ -636,17 +636,17 @@ const App = ({ children }) => {
       if (!sessionRef.current || !isPremium) {
         notify('error', 'No active session or non-premium account. Re-login and try again.');
         setPlaybackLoading(false);
-        return;
+        return null;
       }
 
       if (!contextUri || !contextUri.startsWith('spotify:album:')) {
         setPlaybackLoading(false);
         notify('error', 'Invalid album selection. Select an album and retry.');
-        return;
+        return null;
       }
 
       const safeReturn = (message, type = 'error') => {
-        if (commandId !== playbackCommandRef.current) return;
+        if (commandId !== playbackCommandRef.current) return null;
         if (message) notify(type, message);
       };
 
@@ -654,17 +654,17 @@ const App = ({ children }) => {
         const bootstrap = await bootstrapPlayer();
         if (!bootstrap) {
           safeReturn('Playback device initialization failed.');
-          return;
+          return null;
         }
 
         const currentToken = await ensureFreshToken();
         if (!currentToken) {
           safeReturn('Session expired. Please log in again.');
-          return;
+          return null;
         }
 
         const connected = await ensureActiveWebDevice(currentToken, bootstrap.deviceId);
-        if (commandId !== playbackCommandRef.current) return;
+        if (commandId !== playbackCommandRef.current) return null;
         setConnectedDeviceId(connected);
         setDeviceId(connected);
         debugEvent('play.transfer.complete', { deviceId: connected });
@@ -672,7 +672,7 @@ const App = ({ children }) => {
         addToLibrary(normalizedAlbum);
 
         await startContextPlaybackOnDevice(currentToken, connected, contextUri, trackOffset);
-        if (commandId !== playbackCommandRef.current) return;
+        if (commandId !== playbackCommandRef.current) return null;
         setConnectedDeviceId(connected);
         setDeviceId(connected);
       } catch (err) {
@@ -693,14 +693,14 @@ const App = ({ children }) => {
                   setConnectedDeviceId(connected);
                   setDeviceId(connected);
                 }
-                return;
+                return null;
               }
             }
           } catch (retryErr) {
             if (retryErr?.status === 401) {
               safeReturn('Session expired. Please log in again.');
               logout();
-              return;
+              return null;
             }
           }
         }
@@ -709,12 +709,12 @@ const App = ({ children }) => {
           safeReturn(
             'No active Spotify Connect web device found. Open tab with SDK player and wait for READY, then retry.'
           );
-          return;
+          return null;
         }
 
         if (isAutoplayBlockedMessage(messageText)) {
           safeReturn('Playback blocked by browser autoplay policy. Start from a user gesture.', 'warning');
-          return;
+          return null;
         }
 
         const kind = classifyError(messageText);
@@ -751,7 +751,7 @@ const App = ({ children }) => {
   const handleTogglePlay = useCallback(async () => {
     if (!player || !connectedDeviceId) {
       notify('error', 'No active web playback device.');
-      return;
+      return null;
     }
 
     try {
@@ -764,9 +764,9 @@ const App = ({ children }) => {
   const handlePlay = useCallback(async () => {
     if (!player || !connectedDeviceId) {
       notify('error', 'No active web playback device.');
-      return;
+      return null;
     }
-    if (playerState?.track && playerState?.paused === false) return;
+    if (playerState?.track && playerState?.paused === false) return null;
 
     try {
       if (typeof player.play === 'function') {
@@ -782,9 +782,9 @@ const App = ({ children }) => {
   const handlePause = useCallback(async () => {
     if (!player || !connectedDeviceId) {
       notify('error', 'No active web playback device.');
-      return;
+      return null;
     }
-    if (playerState?.track && playerState?.paused) return;
+    if (playerState?.track && playerState?.paused) return null;
 
     try {
       if (typeof player.pause === 'function') {
@@ -798,7 +798,7 @@ const App = ({ children }) => {
   }, [connectedDeviceId, notify, player, playerState?.track, playerState?.paused]);
 
   const handlePrev = useCallback(async () => {
-    if (!player) return;
+    if (!player) return null;
     try {
       await player.previousTrack();
     } catch (err) {
@@ -807,7 +807,7 @@ const App = ({ children }) => {
   }, [notify, player]);
 
   const handleNext = useCallback(async () => {
-    if (!player) return;
+    if (!player) return null;
     try {
       await player.nextTrack();
     } catch (err) {
@@ -817,7 +817,7 @@ const App = ({ children }) => {
 
   const handleSeek = useCallback(
     async (value) => {
-      if (!player || !playerState?.track) return;
+      if (!player || !playerState?.track) return null;
       try {
         await player.seek(value);
       } catch (err) {
@@ -830,7 +830,7 @@ const App = ({ children }) => {
   const handleVolume = useCallback(
     async (value) => {
       setVolume(value);
-      if (!player) return;
+      if (!player) return null;
       try {
         await player.setVolume(value / 100);
       } catch (err) {
@@ -842,7 +842,7 @@ const App = ({ children }) => {
 
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
-      return;
+      return null;
     }
 
     const { mediaSession } = navigator;
@@ -897,7 +897,18 @@ const App = ({ children }) => {
       safeClear('previoustrack');
       safeClear('nexttrack');
     };
-  }, [connectedDeviceId, handleNext, handlePause, handlePlay, handlePrev, playerState?.paused, playerState?.track?.uri, selectedAlbum?.artist, selectedAlbum?.image, selectedAlbum?.name]);
+  }, [
+    connectedDeviceId,
+    handleNext,
+    handlePause,
+    handlePlay,
+    handlePrev,
+    playerState?.paused,
+    playerState?.track?.uri,
+    selectedAlbum?.artist,
+    selectedAlbum?.image,
+    selectedAlbum?.name,
+  ]);
 
   const login = useCallback(async () => {
     setBusy(true);
@@ -906,7 +917,7 @@ const App = ({ children }) => {
       if (!SPOTIFY_CLIENT_ID) {
         notify('error', 'Missing Spotify client ID.');
         setBusy(false);
-        return;
+        return null;
       }
       const { authUrl, state, codeVerifier } = await buildAuthRedirect();
       persistPkceState({ state, codeVerifier });
@@ -923,14 +934,14 @@ const App = ({ children }) => {
       if (!session?.access_token) {
         setUserName('');
         setIsPremium(false);
-        return;
+        return null;
       }
 
       try {
         const token = await ensureFreshToken();
-        if (!token || !mounted) return;
+        if (!token || !mounted) return null;
         const profile = await getCurrentProfile(token);
-        if (!mounted) return;
+        if (!mounted) return null;
         setUserName(profile?.display_name || profile?.id || 'Unknown user');
         const premium = profile?.product === 'premium';
         setIsPremium(premium);

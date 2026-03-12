@@ -21,17 +21,17 @@ export const LoginPage = () => {
 
     if (hasSession && !code) {
       navigate('/home', { replace: true });
-      return;
+      return null;
     }
 
     if (!code) {
-      return;
+      return null;
     }
 
     if (!state) {
       setMessage('Missing OAuth state. Restart login.');
       clearAuthQuery();
-      return;
+      return null;
     }
 
     const finishLogin = async () => {
@@ -40,13 +40,13 @@ export const LoginPage = () => {
         if (!saved) {
           setMessage('Missing PKCE state. Restart login.');
           clearAuthQuery();
-          return;
+          return null;
         }
 
         if (saved.state !== state) {
           setMessage('Invalid OAuth state. Restart login.');
           clearAuthQuery();
-          return;
+          return null;
         }
 
         const newSession = await exchangeAuthCode(code, saved.codeVerifier);
