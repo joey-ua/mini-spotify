@@ -1,11 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button } from 'primereact/button';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { SPOTIFY_CLIENT_ID, SPOTIFY_PLAYER_NAME } from './config/spotify';
 import {
   buildAuthRedirect,
   clearAuthSession,
-  consumePkceState,
-  exchangeAuthCode,
   isTokenExpired,
   loadAuthSession,
   persistPkceState,
@@ -13,18 +10,51 @@ import {
   saveAuthSession,
 } from './services/spotifyAuth';
 import {
+  getAlbumDetails,
   getCurrentProfile,
   getPlaybackDevices,
-  getAlbumDetails,
   playContextOnDevice,
   searchAlbums,
   transferPlaybackToDevice,
 } from './services/spotifyApi';
 import { createPlayer, destroyPlayer } from './services/spotifyPlayer';
-import { LoginPanel } from './components/LoginPanel';
-import { PlayerPanel } from './components/PlayerPanel';
-import { SearchPanel } from './components/SearchPanel';
-import { StatusMessage } from './components/StatusMessage';
+import { useToast } from './components/ToastProvider';
+
+const STORAGE_KEY_LIBRARY = 'mini_spotify_library_v1';
+
+const normalizeLibraryAlbum = (album) => {
+  if (!album) return null;
+  return {
+    id: album.id,
+    uri: album.uri || '',
+    name: album.name || album.title || 'Unknown album',
+    title: album.title || album.name || 'Unknown album',
+    artist: album.artist || 'Unknown artist',
+    year: album.year || null,
+    image: album.image || '',
+    total_tracks: album.total_tracks || 0,
+  };
+};
+
+const loadLibraryFromStorage = () => {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_LIBRARY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(Boolean).map(normalizeLibraryAlbum);
+  } catch {
+    return [];
+  }
+};
+
+const persistLibraryToStorage = (library) => {
+  localStorage.setItem(STORAGE_KEY_LIBRARY, JSON.stringify(library));
+};
+
+export const SpotifyContext = createContext(null);
+
+export const useSpotifyContext = () => useContext(SpotifyContext);
 
 const initialSession = loadAuthSession();
 
@@ -74,16 +104,27 @@ const sdkErrorHint = (type) => {
   }
 };
 
-const toSafeMessage = (err) => {
-  return err?.message || String(err);
-};
+const toSafeMessage = (err) => err?.message || String(err);
 
 const isAutoplayBlockedMessage = (message = '') => {
   const text = message.toLowerCase();
   return text.includes('autoplay') || text.includes('blocked') || text.includes('user interaction');
 };
 
-const App = () => {
+const buildLibraryItem = (album) => {
+  if (!album) return null;
+  return {
+    ...album,
+    title: album.title || album.name || 'Unknown album',
+    artist: album.artist || 'Unknown artist',
+    year: album.year || null,
+    image: album.image || '',
+    name: album.name || album.title || 'Unknown album',
+  };
+};
+
+const App = ({ children }) => {
+  const showToast = useToast();
   const [session, setSession] = useState(initialSession);
   const sessionRef = useRef(initialSession);
   const playerRef = useRef(null);
@@ -106,20 +147,23 @@ const App = () => {
   const [searchLoading, setSearchLoading] = useState(false);
   const [playbackLoading, setPlaybackLoading] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState({ type: 'info', text: '' });
+  const [library, setLibrary] = useState(() => loadLibraryFromStorage());
   const playbackCommandRef = useRef(0);
 
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
-  const setStatus = useCallback((type, text) => {
-    setMessage({ type, text });
-  }, []);
+  useEffect(() => {
+    persistLibraryToStorage(library);
+  }, [library]);
 
-  const clearStatus = useCallback(() => {
-    setMessage((current) => ({ ...current, text: '' }));
-  }, []);
+  const notify = useCallback(
+    (severity, message, summary = 'Spotify') => {
+      showToast?.(severity === 'warning' ? 'warn' : severity, summary, message);
+    },
+    [showToast]
+  );
 
   const waitForReadyDeviceEvent = useCallback(() => {
     if (connectedDeviceId || deviceId) {
@@ -156,7 +200,7 @@ const App = () => {
   const ensureFreshToken = useCallback(async () => {
     const current = sessionRef.current;
     if (!current?.access_token) {
-      setStatus('error', 'No active Spotify session. Please log in.');
+      notify('error', 'No active Spotify session. Please log in.');
       return null;
     }
 
@@ -170,12 +214,12 @@ const App = () => {
       setSession(refreshed);
       return refreshed.access_token;
     } catch {
-      setStatus('error', 'Session expired. Please log in again.');
+      notify('error', 'Session expired. Please log in again.');
       clearAuthSession();
       setSession(null);
       return null;
     }
-  }, [setStatus]);
+  }, [notify]);
 
   const clearPlayerState = useCallback(() => {
     setPlayer(null);
@@ -183,6 +227,17 @@ const App = () => {
     setDeviceId('');
     setConnectedDeviceId('');
     bootstrapRef.current = null;
+  }, []);
+
+  const addToLibrary = useCallback((album) => {
+    setLibrary((current) => {
+      if (!album?.id) return current;
+      const next = buildLibraryItem(album);
+      if (current.some((item) => item.id === album.id)) {
+        return current;
+      }
+      return [next, ...current].slice(0, 50);
+    });
   }, []);
 
   const logout = useCallback(() => {
@@ -199,8 +254,8 @@ const App = () => {
     setSelectedAlbumTracks([]);
     setSearchQuery('');
     setPlayerState(null);
-    setStatus('info', 'Logged out.');
-  }, [clearPlayerState, setStatus]);
+    notify('info', 'Logged out.');
+  }, [clearPlayerState, notify]);
 
   const waitForDeviceInConnect = useCallback(
     async (token, targetDeviceId, { requireActive = false, maxAttempts = 20, retryDelay = 300 } = {}) => {
@@ -257,7 +312,7 @@ const App = () => {
         clearPlayerState();
       }
 
-      setStatus('info', 'Loading Spotify Web Playback SDK and creating player.');
+      notify('info', 'Loading Spotify Web Playback SDK and creating player.');
       const readyPromise = waitForReadyDeviceEvent();
 
       const newPlayer = await createPlayer({
@@ -273,7 +328,7 @@ const App = () => {
           if (readyWaiterRef.current) {
             readyWaiterRef.current.resolve(id);
           }
-          setStatus('info', 'Web playback device is ready.');
+          notify('info', 'Web playback device is ready.');
         },
         onNotReady: ({ device_id: id }) => {
           debugEvent('sdk.not_ready', { deviceId: id });
@@ -284,7 +339,7 @@ const App = () => {
             setConnectedDeviceId('');
             setDeviceId('');
           }
-          setStatus('warning', 'Web playback device became inactive.');
+          notify('warning', 'Web playback device became inactive.');
         },
         onState: (state) => {
           if (!state) {
@@ -306,19 +361,19 @@ const App = () => {
 
           const normalizedType = sdkErrorHint(type);
           if (normalizedType === 'token') {
-            setStatus('error', 'Playback SDK auth expired. Re-log in.');
+            notify('error', 'Playback SDK auth expired. Re-log in.');
           } else if (type === 'account_error') {
-            setStatus('error', `Account error: ${messageText}`);
+            notify('error', `Account error: ${messageText}`);
           } else if (type === 'playback_error') {
             if (isAutoplayBlockedMessage(messageText)) {
-              setStatus('warning', 'Browser blocked playback. Interact with the page and retry.');
+              notify('warning', 'Browser blocked playback. Interact with the page and retry.');
             } else {
-              setStatus('error', `SDK playback error: ${messageText}`);
+              notify('error', `SDK playback error: ${messageText}`);
             }
           } else if (type === 'initialization_error') {
-            setStatus('error', `SDK init error: ${messageText}`);
+            notify('error', `SDK init error: ${messageText}`);
           } else {
-            setStatus('error', messageText);
+            notify('error', messageText);
           }
         },
       });
@@ -357,7 +412,7 @@ const App = () => {
     connectedDeviceId,
     deviceId,
     ensureFreshToken,
-    setStatus,
+    notify,
     waitForDeviceInConnect,
     waitForReadyDeviceEvent,
   ]);
@@ -381,7 +436,7 @@ const App = () => {
             message: toSafeMessage(err),
           });
           if (err?.status === 404 && attempt + 1 < attempts) {
-            setStatus('warning', 'Transfer pending. Retrying.');
+            notify('warning', 'Transfer pending. Retrying.');
             await sleep(700);
             continue;
           }
@@ -393,7 +448,7 @@ const App = () => {
       }
       return false;
     },
-    [setStatus]
+    [notify]
   );
 
   const startContextPlaybackOnDevice = useCallback(
@@ -405,7 +460,7 @@ const App = () => {
             deviceId: targetDeviceId,
             context_uri: contextUri,
           });
-          setStatus('info', 'Playback started in browser.');
+          notify('success', 'Playback started in browser.');
           return;
         } catch (err) {
           debugEvent('play.failed', {
@@ -415,11 +470,11 @@ const App = () => {
             contextUri,
           });
           if (err?.status === 404 && attempt + 1 < attempts) {
-            setStatus('warning', 'Play request raced device activation. Re-transferring and retrying.');
+            notify('warning', 'Play request raced device activation. Re-transferring and retrying.');
             try {
               await transferToDevice(token, targetDeviceId);
             } catch {
-              // Keep going with a second play attempt and surface the final error if it fails.
+              // continue with replay attempt
             }
             await sleep(700);
             continue;
@@ -438,7 +493,7 @@ const App = () => {
       }
       throw new Error('Unable to start playback.');
     },
-    [ensureFreshToken, setStatus, transferToDevice]
+    [ensureFreshToken, notify, transferToDevice]
   );
 
   const ensureActiveWebDevice = useCallback(
@@ -468,16 +523,15 @@ const App = () => {
       debugEvent('ensure.active.ok', { deviceId: activated.id });
       return activated.id;
     },
-    [waitForDeviceInConnect, transferToDevice]
+    [transferToDevice, waitForDeviceInConnect]
   );
 
-  const handleSearchCallback = useCallback(
-    async (event) => {
-      event.preventDefault();
-      clearStatus();
-      if (!searchQuery.trim()) return;
+  const handleSearch = useCallback(
+    async (query) => {
+      const trimmedQuery = (query || '').trim();
+      if (!trimmedQuery) return;
       if (!sessionRef.current) {
-        setStatus('error', 'Log in first to search.');
+        notify('error', 'Log in first to search.');
         return;
       }
 
@@ -485,32 +539,41 @@ const App = () => {
       try {
         const token = await ensureFreshToken();
         if (!token) return;
-        const results = await searchAlbums(token, searchQuery);
-        setAlbums(results);
+        const results = await searchAlbums(token, trimmedQuery);
+        setAlbums(results.map(buildLibraryItem));
         setSelectedAlbum(null);
         setSelectedAlbumTracks([]);
       } catch (err) {
         if (err?.status === 401) {
-          setStatus('error', 'Session expired. Please log in again.');
+          notify('error', 'Session expired. Please log in again.');
           logout();
         } else {
-          setStatus('error', `Search failed: ${toSafeMessage(err)}`);
+          notify('error', `Search failed: ${toSafeMessage(err)}`);
         }
       } finally {
         setSearchLoading(false);
       }
     },
-    [clearStatus, ensureFreshToken, logout, searchQuery, setStatus]
+    [ensureFreshToken, logout, notify]
+  );
+
+  const handleSearchCallback = useCallback(
+    (event) => {
+      event?.preventDefault?.();
+      return handleSearch(searchQuery);
+    },
+    [handleSearch, searchQuery]
   );
 
   const handleSelectAlbum = useCallback(
     async (album) => {
       if (!album?.id || !sessionRef.current) {
-        setStatus('error', 'Select a valid album.');
+        notify('error', 'Select a valid album.');
         return;
       }
 
-      setSelectedAlbum(album);
+      const normalizedAlbum = buildLibraryItem(album);
+      setSelectedAlbum(normalizedAlbum);
       setSelectedAlbumTracks([]);
       setSearchLoading(true);
 
@@ -523,8 +586,11 @@ const App = () => {
             ? {
                 ...current,
                 tracks: details.tracks,
-                artist: details.artist,
-                year: details.year,
+                artist: details.artist || current.artist,
+                year: details.year || current.year,
+                title: current.title || details.name,
+                name: current.name || details.name,
+                image: current.image || details.image,
                 total_tracks: details.total_tracks,
               }
             : album
@@ -532,54 +598,54 @@ const App = () => {
         setSelectedAlbumTracks(details.tracks);
       } catch (err) {
         if (err?.status === 401) {
-          setStatus('error', 'Session expired. Please log in again.');
+          notify('error', 'Session expired. Please log in again.');
           logout();
         } else if (isAutoplayBlockedMessage(toSafeMessage(err))) {
-          setStatus('error', 'Could not load album tracks.');
+          notify('error', 'Could not load album tracks.');
         } else {
-          setStatus('error', `Could not load album tracks: ${toSafeMessage(err)}`);
+          notify('error', `Could not load album tracks: ${toSafeMessage(err)}`);
         }
       } finally {
         setSearchLoading(false);
       }
     },
-    [ensureFreshToken, getAlbumDetails, logout, setStatus]
+    [ensureFreshToken, getAlbumDetails, logout, notify]
   );
 
   const handlePlaySelection = useCallback(
     async (album) => {
       const commandId = ++playbackCommandRef.current;
-      clearStatus();
       setPlaybackLoading(true);
-      const contextUri = album?.uri;
+      const normalizedAlbum = buildLibraryItem(album);
+      const contextUri = normalizedAlbum?.uri;
 
       if (!sessionRef.current || !isPremium) {
-        setStatus('error', 'No active session or non-premium account. Re-login and try again.');
+        notify('error', 'No active session or non-premium account. Re-login and try again.');
         setPlaybackLoading(false);
         return;
       }
 
       if (!contextUri || !contextUri.startsWith('spotify:album:')) {
         setPlaybackLoading(false);
-        setStatus('error', 'Invalid album selection. Select an album and retry.');
+        notify('error', 'Invalid album selection. Select an album and retry.');
         return;
       }
 
       const safeReturn = (message, type = 'error') => {
         if (commandId !== playbackCommandRef.current) return;
-        if (message) setStatus(type, message);
+        if (message) notify(type, message);
       };
 
       try {
         const bootstrap = await bootstrapPlayer();
         if (!bootstrap) {
-          safeReturn('Playback device initialization failed.', 'error');
+          safeReturn('Playback device initialization failed.');
           return;
         }
 
         const currentToken = await ensureFreshToken();
         if (!currentToken) {
-          safeReturn('Session expired. Please log in again.', 'error');
+          safeReturn('Session expired. Please log in again.');
           return;
         }
 
@@ -588,6 +654,8 @@ const App = () => {
         setConnectedDeviceId(connected);
         setDeviceId(connected);
         debugEvent('play.transfer.complete', { deviceId: connected });
+
+        addToLibrary(normalizedAlbum);
 
         await startContextPlaybackOnDevice(currentToken, connected, contextUri);
         if (commandId !== playbackCommandRef.current) return;
@@ -598,7 +666,7 @@ const App = () => {
         const messageText = toSafeMessage(err);
 
         if (status === 401) {
-          safeReturn('Session expired. Refreshing token and retrying once.', 'error');
+          safeReturn('Session expired. Refreshing token and retrying once.');
           try {
             const token = await ensureFreshToken();
             if (token) {
@@ -607,7 +675,7 @@ const App = () => {
                 const connected = await ensureActiveWebDevice(token, bootstrap.deviceId);
                 if (commandId === playbackCommandRef.current) {
                   await startContextPlaybackOnDevice(token, connected, contextUri);
-                  setStatus('info', 'Playback started in browser.');
+                  notify('info', 'Playback started in browser.');
                   setConnectedDeviceId(connected);
                   setDeviceId(connected);
                 }
@@ -616,7 +684,7 @@ const App = () => {
             }
           } catch (retryErr) {
             if (retryErr?.status === 401) {
-              safeReturn('Session expired. Please log in again.', 'error');
+              safeReturn('Session expired. Please log in again.');
               logout();
               return;
             }
@@ -625,8 +693,7 @@ const App = () => {
 
         if (status === 404) {
           safeReturn(
-            'No active Spotify Connect web device found. Open tab with SDK player and wait for READY, then retry.',
-            'error'
+            'No active Spotify Connect web device found. Open tab with SDK player and wait for READY, then retry.'
           );
           return;
         }
@@ -638,65 +705,65 @@ const App = () => {
 
         const kind = classifyError(messageText);
         if (kind === 'device') {
-          safeReturn('No active web playback device registered. Wait for SDK ready and retry.', 'error');
+          safeReturn('No active web playback device registered. Wait for SDK ready and retry.');
         } else if (kind === 'premium') {
-          safeReturn('Playback requires a Premium Spotify account.', 'error');
+          safeReturn('Playback requires a Premium Spotify account.');
         } else if (kind === 'market') {
-          safeReturn('Album unavailable in your market.', 'error');
+          safeReturn('Album unavailable in your market.');
         } else if (kind === 'token') {
-          safeReturn('Session expired. Please log in again.', 'error');
+          safeReturn('Session expired. Please log in again.');
           logout();
         } else {
-          safeReturn(`Could not start playback: ${messageText}`, 'error');
+          safeReturn(`Could not start playback: ${messageText}`);
         }
       } finally {
         if (commandId === playbackCommandRef.current) {
           setPlaybackLoading(false);
         }
       }
-    },
-    [
-      clearStatus,
-      ensureActiveWebDevice,
-      ensureFreshToken,
-      isPremium,
-      logout,
-      setStatus,
-      startContextPlaybackOnDevice,
-      bootstrapPlayer,
-    ]
-  );
+  },
+  [
+    addToLibrary,
+    bootstrapPlayer,
+    ensureActiveWebDevice,
+    ensureFreshToken,
+    isPremium,
+    logout,
+    notify,
+    startContextPlaybackOnDevice,
+  ]
+);
 
   const handleTogglePlay = useCallback(async () => {
     if (!player || !connectedDeviceId) {
-      setStatus('error', 'No active web playback device.');
+      notify('error', 'No active web playback device.');
       return;
     }
 
     try {
       await player.togglePlay();
     } catch (err) {
-      setStatus('error', toSafeMessage(err));
+      notify('error', toSafeMessage(err));
     }
-  }, [connectedDeviceId, player, setStatus]);
+  }, [connectedDeviceId, notify, player]);
 
   const handlePrev = useCallback(async () => {
     if (!player) return;
     try {
       await player.previousTrack();
     } catch (err) {
-      setStatus('error', toSafeMessage(err));
+      notify('error', toSafeMessage(err));
     }
-  }, [player, setStatus]);
+  }, [notify, player]);
 
   const handleNext = useCallback(async () => {
     if (!player) return;
     try {
       await player.nextTrack();
     } catch (err) {
-      setStatus('error', toSafeMessage(err));
+      notify('error', toSafeMessage(err));
     }
-  }, [player, setStatus]);
+  }, [notify, player]);
 
   const handleSeek = useCallback(
     async (value) => {
@@ -704,32 +771,31 @@ const App = () => {
       try {
         await player.seek(value);
       } catch (err) {
-        setStatus('error', toSafeMessage(err));
+        notify('error', toSafeMessage(err));
       }
     },
-    [player, playerState, setStatus]
+    [notify, player, playerState]
   );
 
   const handleVolume = useCallback(
     async (value) => {
       setVolume(value);
       if (!player) return;
-
       try {
         await player.setVolume(value / 100);
       } catch (err) {
-        setStatus('error', toSafeMessage(err));
+        notify('error', toSafeMessage(err));
       }
     },
-    [player, setStatus]
+    [notify, player]
   );
 
   const login = useCallback(async () => {
     setBusy(true);
-    setStatus('info', 'Preparing Spotify authorization flow...');
+    notify('info', 'Preparing Spotify authorization flow...');
     try {
       if (!SPOTIFY_CLIENT_ID) {
-        setStatus('error', 'Missing Spotify client ID.');
+        notify('error', 'Missing Spotify client ID.');
         setBusy(false);
         return;
       }
@@ -737,42 +803,10 @@ const App = () => {
       persistPkceState({ state, codeVerifier });
       window.location.assign(authUrl);
     } catch (err) {
-      setStatus('error', toSafeMessage(err));
+      notify('error', toSafeMessage(err));
       setBusy(false);
     }
-  }, [setStatus]);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const code = params.get('code');
-    const state = params.get('state');
-    if (!code) return;
-
-    (async () => {
-      const saved = consumePkceState();
-      if (!saved) {
-        setStatus('error', 'Missing PKCE state. Restart login.');
-        return;
-      }
-
-      if (saved.state !== state) {
-        setStatus('error', 'Invalid OAuth state. Restart login for security.');
-        return;
-      }
-
-      try {
-        const newSession = await exchangeAuthCode(code, saved.codeVerifier);
-        saveAuthSession(newSession);
-        setSession(newSession);
-        setStatus('info', 'Login successful.');
-      } catch (err) {
-        setStatus('error', toSafeMessage(err));
-      } finally {
-        window.history.replaceState({}, document.title, window.location.pathname);
-        setBusy(false);
-      }
-    })();
-  }, [setStatus]);
+  }, [notify]);
 
   useEffect(() => {
     let mounted = true;
@@ -792,16 +826,14 @@ const App = () => {
         const premium = profile?.product === 'premium';
         setIsPremium(premium);
         if (!premium) {
-          setStatus('error', 'Playback requires Spotify Premium. You can still search albums.');
-        } else {
-          clearStatus();
+          notify('error', 'Playback requires Spotify Premium. You can still search albums.');
         }
       } catch (err) {
         if (err.status === 401) {
-          setStatus('error', 'Session expired. Please log in again.');
+          notify('error', 'Session expired. Please log in again.');
           logout();
         } else {
-          setStatus('error', err?.message || 'Failed to read profile.');
+          notify('error', err?.message || 'Failed to read profile.');
         }
       }
     })();
@@ -809,7 +841,7 @@ const App = () => {
     return () => {
       mounted = false;
     };
-  }, [logout, clearStatus, ensureFreshToken, setStatus, session]);
+  }, [ensureFreshToken, logout, session, notify]);
 
   useEffect(() => {
     if (!session || !isPremium) {
@@ -834,78 +866,60 @@ const App = () => {
       } catch (err) {
         if (cancelled) return;
         debugEvent('bootstrap.auto.error', { error: toSafeMessage(err) });
-        setStatus('error', `Could not initialize playback: ${toSafeMessage(err)}`);
+        notify('error', `Could not initialize playback: ${toSafeMessage(err)}`);
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [bootstrapPlayer, clearPlayerState, isPremium, session, connectedDeviceId, setStatus]);
+  }, [bootstrapPlayer, clearPlayerState, connectedDeviceId, isPremium, notify, session]);
 
-  const playerPanelConnected = useMemo(() => Boolean(connectedDeviceId), [connectedDeviceId]);
+  const playerPanelConnected = Boolean(connectedDeviceId);
+  const hasSession = Boolean(session?.access_token);
+  const contextValue = {
+    addToLibrary,
+    albums,
+    authBusy: busy,
+    clearPlayerState,
+    connectedDeviceId,
+    handleNext,
+    handlePlaySelection,
+    handlePrev,
+    handleSearch,
+    handleSearchCallback,
+    handleSelectAlbum,
+    handleSeek,
+    handleTogglePlay,
+    handleVolume,
+    hasSession,
+    isAuthenticated: hasSession,
+    isPlaybackReady: playerPanelConnected,
+    isPremium,
+    library,
+    login,
+    logout,
+    playbackLoading,
+    player,
+    playerState,
+    searchLoading,
+    searchQuery,
+    selectedAlbum,
+    selectedAlbumTracks,
+    session,
+    setSearchQuery,
+    setSession,
+    setSelectedAlbum,
+    setSelectedAlbumTracks,
+    setUserName,
+    setVolume,
+    spotifyDisplayName: userName,
+    trackDuration: playerState?.duration_ms || 0,
+    trackPosition: playerState?.position_ms || 0,
+    volume,
+  };
 
-  return (
-    <main className="page">
-      <section className="stack">
-        <h1>Mini Spotify Player</h1>
-        <LoginPanel
-          authenticated={Boolean(session?.access_token)}
-          userName={userName}
-          premium={isPremium}
-          onLogin={login}
-          onLogout={logout}
-          loading={busy}
-        />
-
-        <StatusMessage type={message.type} message={message.text} />
-
-        <SearchPanel
-          query={searchQuery}
-          onQueryChange={setSearchQuery}
-          onSearch={handleSearchCallback}
-          tracks={albums}
-          onSelectAlbum={handleSelectAlbum}
-          onPlayTrack={handlePlaySelection}
-          selectedAlbum={selectedAlbum}
-          selectedAlbumTracks={selectedAlbumTracks}
-          disabled={searchLoading || playbackLoading}
-        />
-
-        <PlayerPanel
-          connected={playerPanelConnected}
-          state={playerState}
-          onTogglePlay={handleTogglePlay}
-          onPrevious={handlePrev}
-          onNext={handleNext}
-          onSeek={handleSeek}
-          onVolume={handleVolume}
-          volume={volume}
-        />
-
-        <Button
-          label="Refresh account"
-          icon="pi pi-refresh"
-          severity="secondary"
-          size="small"
-          onClick={async () => {
-            const token = await ensureFreshToken();
-            if (!token) return;
-            try {
-              const profile = await getCurrentProfile(token);
-              setIsPremium(profile?.product === 'premium');
-              setUserName(profile?.display_name || profile?.id || 'Unknown user');
-            } catch {
-              setStatus('error', 'Could not refresh account state.');
-            }
-          }}
-          aria-label="Refresh profile and playback state"
-        />
-
-        <p className="note">This app uses Spotify Web Playback SDK + PKCE auth. Premium required.</p>
-      </section>
-    </main>
-  );
+  return <SpotifyContext.Provider value={contextValue}>{children}</SpotifyContext.Provider>;
 };
 
 export default App;
