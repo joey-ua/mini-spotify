@@ -761,6 +761,42 @@ const App = ({ children }) => {
     }
   }, [connectedDeviceId, notify, player]);
 
+  const handlePlay = useCallback(async () => {
+    if (!player || !connectedDeviceId) {
+      notify('error', 'No active web playback device.');
+      return;
+    }
+    if (playerState?.track && playerState?.paused === false) return;
+
+    try {
+      if (typeof player.play === 'function') {
+        await player.play();
+      } else {
+        await player.togglePlay();
+      }
+    } catch (err) {
+      notify('error', toSafeMessage(err));
+    }
+  }, [connectedDeviceId, notify, player, playerState?.track, playerState?.paused]);
+
+  const handlePause = useCallback(async () => {
+    if (!player || !connectedDeviceId) {
+      notify('error', 'No active web playback device.');
+      return;
+    }
+    if (playerState?.track && playerState?.paused) return;
+
+    try {
+      if (typeof player.pause === 'function') {
+        await player.pause();
+      } else {
+        await player.togglePlay();
+      }
+    } catch (err) {
+      notify('error', toSafeMessage(err));
+    }
+  }, [connectedDeviceId, notify, player, playerState?.track, playerState?.paused]);
+
   const handlePrev = useCallback(async () => {
     if (!player) return;
     try {
@@ -803,6 +839,65 @@ const App = ({ children }) => {
     },
     [notify, player]
   );
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+
+    const { mediaSession } = navigator;
+    const track = playerState?.track;
+    const hasTrack = Boolean(track?.uri);
+
+    if (window.MediaMetadata && hasTrack) {
+      mediaSession.metadata = new MediaMetadata({
+        title: track?.name || 'Unknown track',
+        artist: track?.artist || selectedAlbum?.artist || 'Unknown artist',
+        album: track?.album || selectedAlbum?.name || 'Unknown album',
+        artwork: selectedAlbum?.image
+          ? [
+              {
+                src: selectedAlbum.image,
+                sizes: '512x512',
+                type: 'image/jpeg',
+              },
+            ]
+          : [],
+      });
+    } else if (!hasTrack) {
+      mediaSession.metadata = null;
+    }
+
+    mediaSession.playbackState = hasTrack && playerState?.track && !playerState?.paused ? 'playing' : 'paused';
+
+    const safeSet = (action, handler) => {
+      try {
+        mediaSession.setActionHandler(action, handler);
+      } catch {
+        // ignore unsupported actions
+      }
+    };
+
+    safeSet('play', hasTrack ? handlePlay : null);
+    safeSet('pause', hasTrack ? handlePause : null);
+    safeSet('previoustrack', handlePrev);
+    safeSet('nexttrack', handleNext);
+
+    return () => {
+      const safeClear = (action) => {
+        try {
+          mediaSession.setActionHandler(action, null);
+        } catch {
+          // no-op
+        }
+      };
+
+      safeClear('play');
+      safeClear('pause');
+      safeClear('previoustrack');
+      safeClear('nexttrack');
+    };
+  }, [connectedDeviceId, handleNext, handlePause, handlePlay, handlePrev, playerState?.paused, playerState?.track?.uri, selectedAlbum?.artist, selectedAlbum?.image, selectedAlbum?.name]);
 
   const login = useCallback(async () => {
     setBusy(true);
@@ -898,8 +993,10 @@ const App = ({ children }) => {
     clearPlayerState,
     connectedDeviceId,
     handleNext,
+    handlePause,
     handlePlaySelection,
     handlePrev,
+    handlePlay,
     handleSearch,
     handleSearchCallback,
     handleSelectAlbum,
