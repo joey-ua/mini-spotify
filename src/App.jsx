@@ -263,16 +263,31 @@ const App = ({ children }) => {
   }, []);
 
   const waitForDeviceInConnect = useCallback(
-    async (token, targetDeviceId, { requireActive = false, maxAttempts = 20, retryDelay = 300 } = {}) => {
+    async (
+      token,
+      targetDeviceId,
+      {
+        requireActive = false,
+        maxAttempts = 20,
+        retryDelay = 300,
+        allowFallbackOnTimeout = false,
+      } = {}
+    ) => {
+      let lastUnrestrictedMatch = null;
       for (let i = 0; i < maxAttempts; i += 1) {
         try {
           const devicesResp = await getPlaybackDevices(token);
           const devices = devicesResp?.devices || [];
           const matched = devices.find((item) => item.id === targetDeviceId);
+          if (matched && !matched.is_restricted && !lastUnrestrictedMatch) {
+            lastUnrestrictedMatch = matched;
+          }
           debugEvent('devices.poll', {
             attempt: i + 1,
             targetDeviceId,
             found: Boolean(matched),
+            active: matched?.is_active,
+            restricted: matched?.is_restricted,
             size: devices.length,
           });
 
@@ -287,6 +302,12 @@ const App = ({ children }) => {
         }
 
         await sleep(retryDelay);
+      }
+      if (allowFallbackOnTimeout && targetDeviceId) {
+        if (lastUnrestrictedMatch?.id) {
+          return lastUnrestrictedMatch;
+        }
+        return { id: targetDeviceId, provisional: true };
       }
       return null;
     },
@@ -393,6 +414,7 @@ const App = ({ children }) => {
         requireActive: false,
         maxAttempts: 25,
         retryDelay: 250,
+        allowFallbackOnTimeout: true,
       });
 
       if (!registered) {
@@ -506,26 +528,55 @@ const App = ({ children }) => {
     async (token, startDeviceId) => {
       debugEvent('ensure.active.check', { deviceId: startDeviceId });
       const registered = await waitForDeviceInConnect(token, startDeviceId, {
-        requireActive: true,
-        maxAttempts: 24,
-        retryDelay: 300,
+        requireActive: false,
+        maxAttempts: 8,
+        retryDelay: 200,
+        allowFallbackOnTimeout: true,
       });
-      if (registered && registered.id === startDeviceId && registered.is_active) {
+
+      if (!registered) {
+        debugEvent('ensure.active.failed', { deviceId: startDeviceId, reason: 'device_unavailable' });
+        throw new Error('Could not find browser device in Spotify Connect.');
+      }
+
+      if (registered.id === startDeviceId && registered.is_active) {
         debugEvent('ensure.active.fast', { deviceId: startDeviceId });
         return registered.id;
+      }
+
+      if (registered.provisional || registered.id === startDeviceId) {
+        debugEvent('ensure.active.likely-ready', { deviceId: startDeviceId });
+      } else {
+        debugEvent('ensure.active.requires-transfer', {
+          deviceId: startDeviceId,
+          isActive: registered.is_active,
+          isRestricted: registered.is_restricted,
+        });
       }
 
       await transferToDevice(token, startDeviceId);
 
       const activated = await waitForDeviceInConnect(token, startDeviceId, {
         requireActive: true,
-        maxAttempts: 24,
+        maxAttempts: 8,
         retryDelay: 300,
+        allowFallbackOnTimeout: true,
       });
+
+      if (activated?.is_active || activated?.provisional || activated?.id === startDeviceId) {
+        if (activated?.provisional) {
+          debugEvent('ensure.active.fallback', { deviceId: startDeviceId });
+        } else {
+          debugEvent('ensure.active.ok', { deviceId: activated.id });
+        }
+        return startDeviceId;
+      }
+
       if (!activated) {
         debugEvent('ensure.active.failed', { deviceId: startDeviceId });
         throw new Error('Could not make browser device active in Spotify Connect.');
       }
+
       debugEvent('ensure.active.ok', { deviceId: activated.id });
       return activated.id;
     },
