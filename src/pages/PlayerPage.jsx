@@ -5,6 +5,7 @@ export const PlayerPage = () => {
   const {
     playerState,
     selectedAlbum,
+    playbackLoading,
     handleNext,
     handlePrev,
     handleTogglePlay,
@@ -18,6 +19,7 @@ export const PlayerPage = () => {
     album: selectedAlbum,
     track: playerState?.track || null,
     isPlaying: isPlaybackReady && !playerState?.paused,
+    playbackLoading,
     connected: isPlaybackReady,
     onPrevious: handlePrev,
     onPause: handleTogglePlay,

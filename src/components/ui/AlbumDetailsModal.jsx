@@ -11,21 +11,28 @@ export const AlbumDetailsModal = ({
   onPlay,
   onPlayTrack,
   activeTrackUri,
+  playbackLoading = false,
   onClose,
   disabled = false,
   loading = false,
 }) => {
+  const isBusy = disabled || loading || playbackLoading;
+
   const playAlbum = () => {
-    if (disabled || loading) return;
+    if (isBusy) return;
     onPlay?.(album);
-    onClose?.();
   };
 
   const playTrack = (track) => {
-    if (disabled || loading) return;
+    if (isBusy) return;
     onPlayTrack?.(album, track);
-    onClose?.();
   };
+
+  const playButtonLabel = loading
+    ? 'Loading tracks…'
+    : playbackLoading
+      ? 'Starting playback…'
+      : 'Play album';
 
   if (!album) return null;
 
@@ -63,9 +70,13 @@ export const AlbumDetailsModal = ({
               {album.year ? `Released ${album.year}` : 'Release date unavailable'}
             </p>
             <p className="text-xs text-zinc-400">{album.total_tracks || 0} tracks</p>
-            <PrimaryButton onClick={playAlbum} disabled={disabled || loading}>
-              {!loading && <PlayIcon className="mr-2" />}
-              {loading ? 'Loading tracks…' : 'Play album'}
+            <PrimaryButton onClick={playAlbum} disabled={isBusy}>
+              {isBusy ? (
+                <span className="mr-2 inline-block h-4 w-4 animate-spin rounded-full border-2 border-black/40 border-l-black border-r-black/20" />
+              ) : (
+                <PlayIcon className="mr-2" />
+              )}
+              {playButtonLabel}
             </PrimaryButton>
           </div>
         </div>
@@ -86,7 +97,7 @@ export const AlbumDetailsModal = ({
                   artist={track.artist}
                   duration={track.duration_ms || 0}
                   active={Boolean(activeTrackUri && track?.uri && track.uri === activeTrackUri)}
-                  disabled={disabled || loading}
+                  disabled={isBusy}
                   onClick={() => playTrack(track)}
                 />
               ))

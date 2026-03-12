@@ -28,6 +28,7 @@ export const SearchSection = ({
   onPlayAlbum,
   onPlayTrack,
   activeTrackUri,
+  playbackLoading = false,
   selectedAlbum,
   selectedAlbumTracks,
   disabled,
@@ -67,6 +68,7 @@ export const SearchSection = ({
         onPlay={onPlayAlbum}
         onPlayTrack={onPlayTrack}
         activeTrackUri={activeTrackUri}
+        playbackLoading={playbackLoading}
         onClose={onCloseAlbum}
         disabled={disabled}
         loading={loading}

@@ -29,6 +29,7 @@ export const HomePage = () => {
     album: selectedAlbum,
     track: playerState?.track || null,
     isPlaying: isPlaybackReady && !playerState?.paused,
+    playbackLoading,
     connected: isPlaybackReady,
     onPrevious: handlePrev,
     onPause: handleTogglePlay,
@@ -54,6 +55,7 @@ export const HomePage = () => {
         activeTrackUri={playerState?.track?.uri}
         selectedAlbum={selectedAlbum}
         selectedAlbumTracks={selectedAlbumTracks}
+        playbackLoading={playbackLoading}
         onCloseAlbum={clearSelectedAlbum}
         disabled={searchLoading || playbackLoading}
         hasSession={hasSession}

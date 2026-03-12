@@ -25,6 +25,7 @@ export const FavoritesPage = () => {
     album: selectedAlbum,
     track: playerState?.track || null,
     isPlaying: isPlaybackReady && !playerState?.paused,
+    playbackLoading,
     connected: isPlaybackReady,
     onPrevious: handlePrev,
     onPause: handleTogglePlay,
@@ -46,6 +47,7 @@ export const FavoritesPage = () => {
         onPlay={handlePlaySelection}
         onPlayTrack={handlePlaySelection}
         activeTrackUri={playerState?.track?.uri}
+        playbackLoading={playbackLoading}
         onClose={clearSelectedAlbum}
         disabled={searchLoading || playbackLoading}
         loading={searchLoading}
