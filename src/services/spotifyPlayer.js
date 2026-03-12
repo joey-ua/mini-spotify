@@ -67,7 +67,7 @@ export const createPlayer = async ({ name, getOAuthToken, onReady, onNotReady, o
         cb('');
       }
     },
-    volume: 0.5,
+    volume: 1,
   });
 
   player.addListener('ready', ({ device_id }) => onReady?.(device_id));

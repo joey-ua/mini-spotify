@@ -19,11 +19,8 @@ export const HomePage = () => {
     handlePrev,
     handlePause,
     handlePlay,
-    handleSeek,
-    handleVolume,
     isPlaybackReady,
     playerState,
-    volume,
   } = useSpotifyContext();
 
   const player = {
@@ -36,9 +33,6 @@ export const HomePage = () => {
     onPause: handlePause,
     onPlay: handlePlay,
     onNext: handleNext,
-    onSeek: handleSeek,
-    onVolume: handleVolume,
-    volume,
     progressMs: playerState?.position_ms || 0,
     durationMs: playerState?.duration_ms || 0,
   };

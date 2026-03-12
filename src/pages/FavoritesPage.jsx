@@ -10,8 +10,6 @@ export const FavoritesPage = () => {
     clearSelectedAlbum,
     handlePause,
     handlePlay,
-    handleSeek,
-    handleVolume,
     isPlaybackReady,
     library,
     playerState,
@@ -19,7 +17,6 @@ export const FavoritesPage = () => {
     selectedAlbumTracks,
     searchLoading,
     playbackLoading,
-    volume,
   } = useSpotifyContext();
 
   const player = {
@@ -32,9 +29,6 @@ export const FavoritesPage = () => {
     onPause: handlePause,
     onPlay: handlePlay,
     onNext: handleNext,
-    onSeek: handleSeek,
-    onVolume: handleVolume,
-    volume,
     progressMs: playerState?.position_ms || 0,
     durationMs: playerState?.duration_ms || 0,
   };

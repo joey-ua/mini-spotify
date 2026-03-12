@@ -11,7 +11,7 @@ const clearAuthQuery = () => {
 export const LoginPage = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { authBusy, hasSession, login, setSession } = useSpotifyContext();
+  const { authBusy, hasSession, login, setAuthSession } = useSpotifyContext();
   const [message, setMessage] = useState('');
 
   useEffect(() => {
@@ -21,11 +21,11 @@ export const LoginPage = () => {
 
     if (hasSession && !code) {
       navigate('/home', { replace: true });
-      return null;
+      return;
     }
 
     if (!code) {
-      return null;
+      return;
     }
 
     if (!state) {
@@ -40,18 +40,18 @@ export const LoginPage = () => {
         if (!saved) {
           setMessage('Missing PKCE state. Restart login.');
           clearAuthQuery();
-          return null;
+          return;
         }
 
         if (saved.state !== state) {
           setMessage('Invalid OAuth state. Restart login.');
           clearAuthQuery();
-          return null;
+          return;
         }
 
         const newSession = await exchangeAuthCode(code, saved.codeVerifier);
         saveAuthSession(newSession);
-        setSession?.(newSession);
+        setAuthSession?.(newSession);
         navigate('/home', { replace: true });
       } catch {
         setMessage('Login failed. Please retry.');
@@ -60,7 +60,7 @@ export const LoginPage = () => {
     };
 
     finishLogin();
-  }, [hasSession, location.search, navigate, setSession]);
+  }, [hasSession, location.search, navigate, setAuthSession]);
 
   return (
     <AppShell currentTab="home" mutedChrome>

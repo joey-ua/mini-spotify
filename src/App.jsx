@@ -21,6 +21,7 @@ import { createPlayer, destroyPlayer } from './services/spotifyPlayer';
 import { useToast } from './components/ToastProvider';
 
 const STORAGE_KEY_LIBRARY = 'mini_spotify_library_v1';
+const FULL_VOLUME = 1;
 
 const normalizeLibraryAlbum = (album) => {
   if (!album) return null;
@@ -141,8 +142,6 @@ const App = ({ children }) => {
   const [searchQuery, setSearchQuery] = useState('');
   const [playerState, setPlayerState] = useState(null);
   const [deviceId, setDeviceId] = useState('');
-  const [connectedDeviceId, setConnectedDeviceId] = useState('');
-  const [volume, setVolume] = useState(50);
 
   const [searchLoading, setSearchLoading] = useState(false);
   const [playbackLoading, setPlaybackLoading] = useState(false);
@@ -165,9 +164,18 @@ const App = ({ children }) => {
     [showToast]
   );
 
+  const enforceFullVolume = useCallback(async () => {
+    if (!playerRef.current) return null;
+    try {
+      await playerRef.current.setVolume(FULL_VOLUME);
+    } catch (err) {
+      debugEvent('sdk.volume.failed', { message: toSafeMessage(err) });
+    }
+  }, []);
+
   const waitForReadyDeviceEvent = useCallback(() => {
-    if (connectedDeviceId || deviceId) {
-      return Promise.resolve(connectedDeviceId || deviceId);
+    if (deviceId) {
+      return Promise.resolve(deviceId);
     }
 
     return new Promise((resolve, reject) => {
@@ -195,7 +203,7 @@ const App = ({ children }) => {
         },
       };
     });
-  }, [connectedDeviceId, deviceId]);
+  }, [deviceId]);
 
   const ensureFreshToken = useCallback(async () => {
     const current = sessionRef.current;
@@ -225,8 +233,12 @@ const App = ({ children }) => {
     setPlayer(null);
     playerRef.current = null;
     setDeviceId('');
-    setConnectedDeviceId('');
     bootstrapRef.current = null;
+  }, []);
+
+  const replaceSession = useCallback((nextSession) => {
+    sessionRef.current = nextSession;
+    setSession(nextSession);
   }, []);
 
   const addToLibrary = useCallback((album) => {
@@ -266,12 +278,7 @@ const App = ({ children }) => {
     async (
       token,
       targetDeviceId,
-      {
-        requireActive = false,
-        maxAttempts = 20,
-        retryDelay = 300,
-        allowFallbackOnTimeout = false,
-      } = {}
+      { requireActive = false, maxAttempts = 20, retryDelay = 300, allowFallbackOnTimeout = false } = {}
     ) => {
       let lastUnrestrictedMatch = null;
       for (let i = 0; i < maxAttempts; i += 1) {
@@ -315,14 +322,14 @@ const App = ({ children }) => {
   );
 
   const bootstrapPlayer = useCallback(async () => {
-    if (playerRef.current && connectedDeviceId) {
+    if (playerRef.current && deviceId) {
       const token = sessionRef.current?.access_token;
-      return { player: playerRef.current, deviceId: connectedDeviceId, token };
+      return { player: playerRef.current, deviceId, token };
     }
 
     if (bootstrapRef.current) {
       debugEvent('sdk.bootstrap.pending', {
-        connectedDeviceId,
+        deviceId,
         hasPlayer: Boolean(playerRef.current),
       });
       return bootstrapRef.current;
@@ -350,7 +357,6 @@ const App = ({ children }) => {
         onReady: (id) => {
           debugEvent('sdk.ready', { deviceId: id });
           setDeviceId(id);
-          setConnectedDeviceId(id);
           if (readyWaiterRef.current) {
             readyWaiterRef.current.resolve(id);
           }
@@ -361,8 +367,7 @@ const App = ({ children }) => {
           if (readyWaiterRef.current) {
             readyWaiterRef.current.reject(new Error('SDK device became not ready during bootstrap.'));
           }
-          if (connectedDeviceId === id || deviceId === id) {
-            setConnectedDeviceId('');
+          if (deviceId === id) {
             setDeviceId('');
           }
           notify('warning', 'Web playback device became inactive.');
@@ -409,6 +414,7 @@ const App = ({ children }) => {
 
       const readyId = await readyPromise;
       debugEvent('sdk.bootstrap.ready', { deviceId: readyId });
+      await enforceFullVolume();
 
       const registered = await waitForDeviceInConnect(token, readyId, {
         requireActive: false,
@@ -423,7 +429,6 @@ const App = ({ children }) => {
         throw new Error(reason);
       }
 
-      setConnectedDeviceId(registered.id);
       setDeviceId(registered.id);
       return { player: newPlayer, deviceId: registered.id, token };
     };
@@ -434,15 +439,7 @@ const App = ({ children }) => {
     } finally {
       bootstrapRef.current = null;
     }
-  }, [
-    clearPlayerState,
-    connectedDeviceId,
-    deviceId,
-    ensureFreshToken,
-    notify,
-    waitForDeviceInConnect,
-    waitForReadyDeviceEvent,
-  ]);
+  }, [clearPlayerState, deviceId, ensureFreshToken, notify, waitForDeviceInConnect, waitForReadyDeviceEvent]);
 
   const transferToDevice = useCallback(
     async (token, targetDeviceId) => {
@@ -583,6 +580,24 @@ const App = ({ children }) => {
     [transferToDevice, waitForDeviceInConnect]
   );
 
+  const retryPlaybackOnActiveDevice = useCallback(
+    async ({ commandId, contextUri, trackOffset }) => {
+      const retryToken = await ensureFreshToken();
+      if (!retryToken) return null;
+      const retryBootstrap = await bootstrapPlayer();
+      if (!retryBootstrap) return null;
+
+      const retryConnected = await ensureActiveWebDevice(retryToken, retryBootstrap.deviceId);
+      if (commandId !== playbackCommandRef.current) return null;
+      if (!retryConnected) return null;
+
+      await startContextPlaybackOnDevice(retryToken, retryConnected, contextUri, trackOffset);
+      setDeviceId(retryConnected);
+      return retryConnected;
+    },
+    [bootstrapPlayer, ensureActiveWebDevice, ensureFreshToken, startContextPlaybackOnDevice]
+  );
+
   const handleSearch = useCallback(
     async (query) => {
       const trimmedQuery = (query || '').trim();
@@ -716,7 +731,6 @@ const App = ({ children }) => {
 
         const connected = await ensureActiveWebDevice(currentToken, bootstrap.deviceId);
         if (commandId !== playbackCommandRef.current) return null;
-        setConnectedDeviceId(connected);
         setDeviceId(connected);
         debugEvent('play.transfer.complete', { deviceId: connected });
 
@@ -724,8 +738,6 @@ const App = ({ children }) => {
 
         await startContextPlaybackOnDevice(currentToken, connected, contextUri, trackOffset);
         if (commandId !== playbackCommandRef.current) return null;
-        setConnectedDeviceId(connected);
-        setDeviceId(connected);
       } catch (err) {
         const status = err?.status;
         const messageText = toSafeMessage(err);
@@ -741,7 +753,6 @@ const App = ({ children }) => {
                 if (commandId === playbackCommandRef.current) {
                   await startContextPlaybackOnDevice(token, connected, contextUri, trackOffset);
                   notify('info', 'Playback started in browser.');
-                  setConnectedDeviceId(connected);
                   setDeviceId(connected);
                 }
                 return null;
@@ -757,9 +768,19 @@ const App = ({ children }) => {
         }
 
         if (status === 404) {
-          safeReturn(
-            'No active Spotify Connect web device found. Open tab with SDK player and wait for READY, then retry.'
-          );
+          safeReturn('Playback endpoint still references an inactive web device. Re-syncing playback target...');
+          try {
+            const retryConnected = await retryPlaybackOnActiveDevice({
+              commandId,
+              contextUri,
+              trackOffset,
+            });
+            if (retryConnected) {
+              return null;
+            }
+          } catch (retryErr) {
+            safeReturn(`Could not recover playback from inactive device state: ${toSafeMessage(retryErr)}`, 'error');
+          }
           return null;
         }
 
@@ -770,7 +791,24 @@ const App = ({ children }) => {
 
         const kind = classifyError(messageText);
         if (kind === 'device') {
-          safeReturn('No active web playback device registered. Wait for SDK ready and retry.');
+          safeReturn('Playback target became unavailable. Re-checking device and retrying...');
+          try {
+            const retryConnected = await retryPlaybackOnActiveDevice({
+              commandId,
+              contextUri,
+              trackOffset,
+            });
+            if (retryConnected) {
+              return null;
+            }
+          } catch (retryErr) {
+            safeReturn(
+              `Could not recover playback from unavailable device state: ${toSafeMessage(retryErr)}`,
+              retryErr?.status === 401 ? 'warning' : 'error'
+            );
+            return null;
+          }
+          safeReturn('Could not start playback on the active web playback device. Reconnect and retry.');
         } else if (kind === 'premium') {
           safeReturn('Playback requires a Premium Spotify account.');
         } else if (kind === 'market') {
@@ -792,6 +830,7 @@ const App = ({ children }) => {
       bootstrapPlayer,
       ensureActiveWebDevice,
       ensureFreshToken,
+      retryPlaybackOnActiveDevice,
       isPremium,
       logout,
       notify,
@@ -799,21 +838,8 @@ const App = ({ children }) => {
     ]
   );
 
-  const handleTogglePlay = useCallback(async () => {
-    if (!player || !connectedDeviceId) {
-      notify('error', 'No active web playback device.');
-      return null;
-    }
-
-    try {
-      await player.togglePlay();
-    } catch (err) {
-      notify('error', toSafeMessage(err));
-    }
-  }, [connectedDeviceId, notify, player]);
-
   const handlePlay = useCallback(async () => {
-    if (!player || !connectedDeviceId) {
+    if (!player || !deviceId) {
       notify('error', 'No active web playback device.');
       return null;
     }
@@ -828,10 +854,10 @@ const App = ({ children }) => {
     } catch (err) {
       notify('error', toSafeMessage(err));
     }
-  }, [connectedDeviceId, notify, player, playerState?.track, playerState?.paused]);
+  }, [deviceId, notify, player, playerState?.track, playerState?.paused]);
 
   const handlePause = useCallback(async () => {
-    if (!player || !connectedDeviceId) {
+    if (!player || !deviceId) {
       notify('error', 'No active web playback device.');
       return null;
     }
@@ -846,7 +872,7 @@ const App = ({ children }) => {
     } catch (err) {
       notify('error', toSafeMessage(err));
     }
-  }, [connectedDeviceId, notify, player, playerState?.track, playerState?.paused]);
+  }, [deviceId, notify, player, playerState?.track, playerState?.paused]);
 
   const handlePrev = useCallback(async () => {
     if (!player) return null;
@@ -866,34 +892,9 @@ const App = ({ children }) => {
     }
   }, [notify, player]);
 
-  const handleSeek = useCallback(
-    async (value) => {
-      if (!player || !playerState?.track) return null;
-      try {
-        await player.seek(value);
-      } catch (err) {
-        notify('error', toSafeMessage(err));
-      }
-    },
-    [notify, player, playerState]
-  );
-
-  const handleVolume = useCallback(
-    async (value) => {
-      setVolume(value);
-      if (!player) return null;
-      try {
-        await player.setVolume(value / 100);
-      } catch (err) {
-        notify('error', toSafeMessage(err));
-      }
-    },
-    [notify, player]
-  );
-
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
-      return null;
+      return;
     }
 
     const { mediaSession } = navigator;
@@ -949,7 +950,6 @@ const App = ({ children }) => {
       safeClear('nexttrack');
     };
   }, [
-    connectedDeviceId,
     handleNext,
     handlePause,
     handlePlay,
@@ -985,14 +985,14 @@ const App = ({ children }) => {
       if (!session?.access_token) {
         setUserName('');
         setIsPremium(false);
-        return null;
+        return;
       }
 
       try {
         const token = await ensureFreshToken();
-        if (!token || !mounted) return null;
+        if (!token || !mounted) return;
         const profile = await getCurrentProfile(token);
-        if (!mounted) return null;
+        if (!mounted) return;
         setUserName(profile?.display_name || profile?.id || 'Unknown user');
         const premium = profile?.product === 'premium';
         setIsPremium(premium);
@@ -1025,13 +1025,13 @@ const App = ({ children }) => {
 
     let cancelled = false;
     (async () => {
-      if (playerRef.current && connectedDeviceId) return;
+      if (playerRef.current && deviceId) return;
       if (bootstrapRef.current) return;
       try {
         const bootstrap = await bootstrapPlayer();
         if (bootstrap && !cancelled) {
           debugEvent('bootstrap.auto', {
-            connectedDeviceId: bootstrap.deviceId,
+            deviceId: bootstrap.deviceId,
           });
         }
       } catch (err) {
@@ -1044,16 +1044,15 @@ const App = ({ children }) => {
     return () => {
       cancelled = true;
     };
-  }, [bootstrapPlayer, clearPlayerState, connectedDeviceId, isPremium, notify, session]);
+  }, [bootstrapPlayer, clearPlayerState, deviceId, isPremium, notify, session]);
 
-  const playerPanelConnected = Boolean(connectedDeviceId);
+  const playerPanelConnected = Boolean(deviceId);
   const hasSession = Boolean(session?.access_token);
   const contextValue = {
     addToLibrary,
     albums,
     authBusy: busy,
     clearPlayerState,
-    connectedDeviceId,
     handleNext,
     handlePause,
     handlePlaySelection,
@@ -1062,9 +1061,6 @@ const App = ({ children }) => {
     handleSearch,
     handleSearchCallback,
     handleSelectAlbum,
-    handleSeek,
-    handleTogglePlay,
-    handleVolume,
     hasSession,
     isAuthenticated: hasSession,
     isPlaybackReady: playerPanelConnected,
@@ -1082,15 +1078,10 @@ const App = ({ children }) => {
     selectedAlbumTracks,
     session,
     setSearchQuery,
-    setSession,
-    setSelectedAlbum,
-    setSelectedAlbumTracks,
-    setUserName,
-    setVolume,
+    setAuthSession: replaceSession,
     spotifyDisplayName: userName,
     trackDuration: playerState?.duration_ms || 0,
     trackPosition: playerState?.position_ms || 0,
-    volume,
   };
 
   return <SpotifyContext.Provider value={contextValue}>{children}</SpotifyContext.Provider>;
