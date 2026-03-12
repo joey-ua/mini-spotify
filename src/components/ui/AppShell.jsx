@@ -14,7 +14,7 @@ export const AppShell = ({ children, currentTab, mutedChrome = false, player }) 
       </main>
 
       {hasPlayerPanel && (
-        <div className={`absolute inset-x-0 z-20 px-4 ${mutedChrome ? 'bottom-0' : 'bottom-20'} pb-4`}>
+        <div className={`absolute inset-x-0 z-20  ${mutedChrome ? 'bottom-0' : 'bottom-22'}`}>
           <PlayerMiniBar {...player} />
         </div>
       )}

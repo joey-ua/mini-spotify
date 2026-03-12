@@ -32,7 +32,7 @@ export const PlayerMiniBar = ({
 
   return (
     <section className="border border-zinc-800 bg-black/90 px-3 py-2">
-      <div className="mb-2 flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="mt-1 truncate text-sm text-white">{currentTrackName}</div>
           <div className="truncate text-xs text-zinc-500">{currentArtist}</div>
