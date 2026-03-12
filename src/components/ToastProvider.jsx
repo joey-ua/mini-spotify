@@ -36,7 +36,7 @@ const titleBySeverity = {
 };
 
 const ToastViewport = ({ toasts, onDismiss }) => (
-  <div className="pointer-events-none fixed right-3 top-3 z-100 flex w-full max-w-sm flex-col gap-2 sm:right-6">
+  <div className="pointer-events-none fixed top-3 left-1/2 z-100 flex w-full max-w-sm -translate-x-1/2 flex-col gap-2 px-4 sm:px-0">
     {toasts.map((toast) => (
       <article
         key={toast.id}
