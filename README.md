@@ -1,6 +1,6 @@
-# Mini Spotify
+# WIP! Mini Spotify
 
-A minimal Spotify web player built with **Vite + React + PrimeReact**.
+A minimal Spotify web player built with **Vite + React + Tailwind**.
 
 Built for:
 
